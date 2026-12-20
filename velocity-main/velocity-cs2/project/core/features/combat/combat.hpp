@@ -93,6 +93,7 @@ namespace features::combat {
 				damage_scales scales{};
 				float armor_ratio{};
 				float headshot_multiplier{};
+				systems::hitboxes::set hitboxes{};
 				lagcomp::record* record{};
 			};
 

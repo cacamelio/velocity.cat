@@ -38,6 +38,8 @@ namespace features::world {
         void on_light_scene_object_post( std::uintptr_t object ) const;
         void on_draw_scene_object_array( std::uintptr_t object_array ) const;
         void on_draw_scene_object( std::uintptr_t batch, int batch_count ) const;
+        void on_draw_scene_object_post( ) const;
+        [[nodiscard]] bool on_setup_fog( __m128i* output, int* mode ) const;
         void on_get_scene_param( __m128* out_buffer, std::uint32_t hash ) const;
         void on_set_shader_param( __m128i*& value, std::uint32_t hash ) const;
 
@@ -47,13 +49,26 @@ namespace features::world {
         void load_skybox_material( const char* path );
         void update_gradient_fog( ) const;
 
+        struct cached_sky_material
+        {
+            std::uintptr_t binding{};
+            std::uintptr_t material{};
+        };
+
         std::vector<skybox_entry> m_skyboxes{};
-        std::uintptr_t m_custom_sky_resource{};
-        std::uintptr_t m_original_sky_resource{};
+        std::unordered_map<std::string, cached_sky_material> m_skybox_materials{};
+        std::uintptr_t m_custom_sky_material{};
         int m_loaded_skybox_index{ -1 };
 
-        std::uintptr_t m_active_texture_binding{};
-        std::uintptr_t m_active_original_resource{};
+        mutable std::unordered_map<std::uintptr_t, std::array<float, 3>> m_light_backups{};
+        mutable std::unordered_map<std::uintptr_t, xdraw::color> m_light_data_backups{};
+        mutable std::vector<std::pair<std::uintptr_t, std::uint32_t>> m_mesh_color_backups{};
+
+        std::uintptr_t m_active_material_binding{};
+        std::uintptr_t m_active_original_material{};
+        std::uintptr_t m_active_skybox_descriptor{};
+        std::array<float, 3> m_active_original_sky_color{};
+        bool m_active_sky_tinted{};
     };
 
     class smoke

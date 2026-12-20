@@ -72,7 +72,7 @@ namespace systems {
 		if ( game_scene_node )
 		{
 			this->m_prestate.origin = memory::read<math::vector3>( game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ) );
-			this->m_prestate.networked_origin = memory::read<math::vector3>( game_scene_node + SCHEMA( "CGameSceneNode", "m_vecOrigin"_hash ) );
+			this->m_prestate.networked_origin = this->m_prestate.origin;
 		}
 	}
 
@@ -141,7 +141,7 @@ namespace systems {
 		guard.save<float>( local.pawn + SCHEMA( "C_BaseEntity", "m_flWaterLevel"_hash ) );
 
 		guard.save<math::vector3>( game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ) );
-		guard.save<math::vector3>( game_scene_node + SCHEMA( "CGameSceneNode", "m_vecOrigin"_hash ) );
+
 
 		guard.save<float>( local.pawn + SCHEMA( "C_CSPlayerPawn", "m_flVelocityModifier"_hash ) );
 		guard.save<int>( local.pawn + SCHEMA( "C_CSPlayerPawn", "m_iShotsFired"_hash ) );
@@ -267,17 +267,15 @@ namespace systems {
 			std::uintptr_t pawn_guard[ 1 ]{};
 			memory::call<void>(PATTERN (patterns::prediction_set_pawn), pawn_guard, local.pawn );
 
-			memory::call_vfunc<void>( movement_services, 43, cmd_ptr );  // SetupContext
-
-			const auto move_data = memory::call_vfunc<std::uintptr_t>( movement_services, 35 );
-			const bool fb_seedsync = memory::call_vfunc<bool>( movement_services, 45 );
+			const auto move_data = memory::call_vfunc<std::uintptr_t>( movement_services, 38 );
+			const bool fb_seedsync = memory::call_vfunc<bool>( movement_services, 49 );
 
 			memory::call<void>(PATTERN (patterns::prediction_setup_move), move_data, cmd_ptr, next_tick, fb_seedsync ? 1 : 0 );
-			memory::call_vfunc<void>( movement_services, 36, cmd_ptr, move_data );  // SetupMove
+			memory::call_vfunc<void>( movement_services, 39, cmd_ptr, move_data );  // SetupMove
 			memory::write<std::uintptr_t>( movement_services + 408, 0 );
 
 			memory::call<void>(PATTERN (patterns::prediction_process_movement), movement_services, cmd_ptr, move_data, 1 );
-			memory::call_vfunc<void>( movement_services, 40, cmd_ptr, move_data );  // PostThink_Weapon
+			memory::call_vfunc<void>( movement_services, 43, cmd_ptr, move_data );  // PostThink_Weapon
 			memory::call<void>(PATTERN (patterns::prediction_finish_move), movement_services, cmd_ptr, move_data, 1 );
 
 			memory::write( addresses::globals::simulation_player, 0ull );

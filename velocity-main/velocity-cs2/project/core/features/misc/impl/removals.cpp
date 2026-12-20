@@ -7,13 +7,9 @@
 
 namespace features::misc {
 
-	void removals::on_prepare_scene_material( std::uintptr_t material ) const
+	void removals::on_prepare_scene_material( std::uintptr_t material )
 	{
-		if ( !settings::g_misc.m_removals.skybox_fog.value )
-		{
-			return;
-		}
-
+		const auto enabled = settings::g_misc.m_removals.skybox_fog.value;
 		const auto parameters = memory::read<std::uintptr_t>( material + 0x20 );
 		if ( !parameters )
 		{
@@ -35,7 +31,19 @@ namespace features::misc {
 			const auto param_hash = fnv1a::runtime_hash( name_ptr );
 			if ( param_hash == "g_flBrightnessExposureBias"_hash || param_hash == "g_flRenderOnlyExposureBias"_hash )
 			{
-				memory::write<float>( parameter, -6.0f );
+				if ( enabled )
+				{
+					if ( this->m_skybox_fog_backup.find( parameter ) == this->m_skybox_fog_backup.end( ) )
+					{
+						this->m_skybox_fog_backup[ parameter ] = memory::read<float>( parameter );
+					}
+					memory::write<float>( parameter, -6.0f );
+				}
+				else if ( const auto it = this->m_skybox_fog_backup.find( parameter ); it != this->m_skybox_fog_backup.end( ) )
+				{
+					memory::write<float>( parameter, it->second );
+					this->m_skybox_fog_backup.erase( it );
+				}
 			}
 		}
 	}

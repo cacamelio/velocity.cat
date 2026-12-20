@@ -100,7 +100,7 @@ namespace features::changer {
 				{
 					const auto paint_kit_id = memory::read<int>( active_weapon + SCHEMA( "C_EconEntity", "m_nFallbackPaintKit"_hash ) );
 					const auto pk = g_econ_item_system.find_paint_kit( paint_kit_id );
-					this->update_view_model( local.pawn, pk );
+					this->update_view_model( local.pawn, iv, pk );
 				}
 			}
 		}
@@ -109,70 +109,85 @@ namespace features::changer {
 	void guns::apply( std::uintptr_t weapon, std::uintptr_t iv, std::uint32_t handle, std::uint32_t active_handle, std::uintptr_t pawn, const settings::changer::applied_skin* skin, std::uint32_t account_id )
 	{
 		this->m_pending_hud_iv = 0;
+		this->m_pending_hud_weapon = 0;
 
-		memory::write<std::uint32_t>( iv + SCHEMA( "C_EconItemView", "m_iItemIDHigh"_hash ), 0xf0000000 );
+		memory::write<std::uint32_t>( iv + SCHEMA( "C_EconItemView", "m_iItemIDHigh"_hash ), 0xFFFFFFFF );
 		memory::write<std::uint32_t>( iv + SCHEMA( "C_EconItemView", "m_iItemIDLow"_hash ), 0x10 );
 		memory::write<std::uint32_t>( iv + SCHEMA( "C_EconItemView", "m_iAccountID"_hash ), account_id );
 		memory::write<bool>( iv + SCHEMA( "C_EconItemView", "m_bInitialized"_hash ), true );
+		memory::write<bool>( iv + SCHEMA( "C_EconItemView", "m_bDisallowSOC"_hash ), false );
+		memory::write<bool>( iv + SCHEMA( "C_EconItemView", "m_bRestoreCustomMaterialAfterPrecache"_hash ), true );
 
 		memory::write<int>( weapon + SCHEMA( "C_EconEntity", "m_nFallbackPaintKit"_hash ), skin->paint_kit_id );
 		memory::write<int>( weapon + SCHEMA( "C_EconEntity", "m_nFallbackSeed"_hash ), skin->seed );
 		memory::write<float>( weapon + SCHEMA( "C_EconEntity", "m_flFallbackWear"_hash ), skin->wear );
 		memory::write<int>( weapon + SCHEMA( "C_EconEntity", "m_nFallbackStatTrak"_hash ), skin->stattrak ? 0 : -1 );
+		memory::write<int>( iv + SCHEMA( "C_EconItemView", "m_iEntityQuality"_hash ), skin->stattrak ? 9 : 0 );
+
+		detail::remove_attributes( iv );
+		detail::create_attributes( iv, skin->paint_kit_id, skin->wear, skin->seed, skin->stattrak ? 0 : -1 );
 
 		const auto pk = g_econ_item_system.find_paint_kit( skin->paint_kit_id );
 
-		this->rebuild_paint( weapon, handle, active_handle, pawn, pk );
-		this->schedule_hud_clear( iv );
+		this->rebuild_paint( weapon, iv, pawn, pk );
+		this->schedule_hud_clear( iv, weapon );
 	}
 
-	void guns::rebuild_paint( std::uintptr_t weapon, std::uint32_t handle, std::uint32_t active_handle, std::uintptr_t pawn, const econ_item_system::paint_kit* pk )
+	void guns::rebuild_paint( std::uintptr_t weapon, std::uintptr_t iv, std::uintptr_t pawn, const econ_item_system::paint_kit* pk )
 	{
-		const auto is_legacy = pk && pk->legacy_model;
+		const auto mesh_mask = ( pk && pk->legacy_model ) ? 2ull : 1ull;
 
-		if ( is_legacy )
+		detail::release_composite_materials( weapon, pk == nullptr );
+		detail::set_mesh_group_mask( weapon, mesh_mask );
+
+		if ( pk )
 		{
-			memory::call<void>(PATTERN (patterns::viewmodel_update_mesh), weapon );
+			detail::build_modern_skin( iv, weapon );
 		}
 		else
 		{
-			int empty_mask[ 3 ]{ 0, 0, 0 };
-			memory::call<void>(PATTERN (patterns::weapon_update_skin), weapon, &empty_mask );
+			memory::call_vfunc<void>( weapon, 10, 1 );
 		}
 
-		if ( handle == active_handle )
+		if ( pawn )
 		{
-			this->update_view_model( pawn, pk );
-		}
+			const auto view_model = this->find_hud_model_weapon( pawn );
+			if ( view_model )
+			{
+				detail::release_composite_materials( view_model, pk == nullptr );
+				detail::set_mesh_group_mask( view_model, mesh_mask );
 
-		memory::write<bool>( weapon + 0x18b8, false );
-		memory::call<void>(PATTERN (patterns::weapon_set_mesh_group_mask), weapon + 0x608, true );
-		memory::call_vfunc<void>( weapon, 11, 1 );
-		memory::call_vfunc<void>( weapon, 110, 1 );
-		memory::call<void>(PATTERN (patterns::weapon_update_composite_material), weapon, static_cast< char >( 0 ) );
+				if ( pk )
+				{
+					detail::build_modern_skin( iv, view_model );
+				}
+			}
+		}
 	}
 
-	void guns::update_view_model( std::uintptr_t pawn, const econ_item_system::paint_kit* pk )
+	void guns::update_view_model( std::uintptr_t pawn, std::uintptr_t iv, const econ_item_system::paint_kit* pk )
 	{
+		if ( !pawn )
+		{
+			return;
+		}
+
 		const auto view_model = this->find_hud_model_weapon( pawn );
 		if ( !view_model )
 		{
 			return;
 		}
 
-		memory::call<void>(PATTERN (patterns::weapon_set_mesh_group_mask), view_model + 0x608, true );
+		const auto mesh_mask = ( pk && pk->legacy_model ) ? 2ull : 1ull;
+		detail::release_composite_materials( view_model, pk == nullptr );
+		detail::set_mesh_group_mask( view_model, mesh_mask );
 
-		const auto is_legacy = pk && pk->legacy_model;
-		if ( is_legacy )
+		if ( pk )
 		{
-			memory::call<void>(PATTERN (patterns::viewmodel_update_mesh), view_model );
-		}
-		else
-		{
-			int empty_mask[ 3 ]{ 0, 0, 0 };
-			memory::call<void>(PATTERN (patterns::weapon_update_skin), view_model, &empty_mask );
+			detail::build_modern_skin( iv, view_model );
 		}
 	}
+
 
 	std::uintptr_t guns::find_hud_model_weapon( std::uintptr_t pawn )
 	{
@@ -214,53 +229,70 @@ namespace features::changer {
 		return 0;
 	}
 
-	void guns::clear_hud_icon( std::uintptr_t iv )
+	void guns::clear_hud_icon( std::uintptr_t iv, std::uintptr_t weapon )
 	{
-		const auto cached = memory::read<std::uintptr_t>( iv + 0x200 );
-		if ( cached )
+		if ( iv )
 		{
 			memory::write<std::uintptr_t>( iv + 0x200, 0 );
 		}
 
-		const auto hud = memory::call<std::uintptr_t>(PATTERN (patterns::find_hud_element), "HudWeaponSelection" );
-		if ( !hud )
+		if ( !weapon )
 		{
 			return;
 		}
 
-		const auto widget = hud - 0x98;
-		const auto row_count = memory::read<int>( widget + 80 );
-
-		if ( row_count <= 0 )
+		__try
 		{
-			return;
-		}
+			const auto hud = memory::call<std::uintptr_t>(PATTERN (patterns::find_hud_element), "HudWeaponSelection" );
+			if ( !hud )
+			{
+				return;
+			}
 
-		const auto row_array = memory::read<std::uintptr_t>( widget + 88 );
-		if ( !row_array )
+			const auto selection = hud - 0x98;
+			const auto count = memory::read<int>( selection + 0x50 );
+			const auto entries = memory::read<std::uintptr_t>( selection + 0x58 );
+			if ( !entries || count <= 0 || count > 64 )
+			{
+				return;
+			}
+
+			for ( auto i = count - 1; i >= 0; --i )
+			{
+				const auto handle = memory::read<int>( entries + static_cast< std::uintptr_t >( i ) * 0x48 + 0x38 );
+				if ( handle < 0 )
+				{
+					continue;
+				}
+
+				const auto hud_weapon = systems::g_entities.get_by_index( handle & 0x7fff );
+				if ( hud_weapon == weapon )
+				{
+					const auto fn = PATTERN( patterns::clear_hud_weapon );
+					if ( fn )
+					{
+						memory::call<void>( fn, selection, i, 0 );
+					}
+					return;
+				}
+			}
+		}
+		__except ( EXCEPTION_EXECUTE_HANDLER )
 		{
-			return;
 		}
-
-		const auto row_panel = memory::read<std::uintptr_t>( row_array + 8 );
-		if ( !row_panel || !memory::read<std::uintptr_t>( row_panel ) )
-		{
-			return;
-		}
-
-		memory::call<void>(PATTERN (patterns::hud_weapon_selection_update), widget, 0, 0 );
 	}
 
-	void guns::schedule_hud_clear( std::uintptr_t iv )
+	void guns::schedule_hud_clear( std::uintptr_t iv, std::uintptr_t weapon )
 	{
 		if ( this->m_pending_hud_iv )
 		{
-			this->clear_hud_icon( this->m_pending_hud_iv );
+			this->clear_hud_icon( this->m_pending_hud_iv, this->m_pending_hud_weapon );
 		}
 
-		this->clear_hud_icon( iv );
+		this->clear_hud_icon( iv, weapon );
 
 		this->m_pending_hud_iv = iv;
+		this->m_pending_hud_weapon = weapon;
 		this->m_hud_clear_time = std::chrono::steady_clock::now( );
 	}
 
@@ -277,8 +309,9 @@ namespace features::changer {
 			return;
 		}
 
-		this->clear_hud_icon( this->m_pending_hud_iv );
+		this->clear_hud_icon( this->m_pending_hud_iv, this->m_pending_hud_weapon );
 		this->m_pending_hud_iv = 0;
+		this->m_pending_hud_weapon = 0;
 	}
 
 } // namespace features::changer

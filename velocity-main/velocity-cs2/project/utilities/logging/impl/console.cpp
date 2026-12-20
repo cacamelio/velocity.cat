@@ -19,7 +19,7 @@ namespace logging::console {
 	} // namespace detail
 
 	bool initialize () {
-		detail::log_direct_color = memory::get_module_export (MODULE_BASE ("tier0.dll"), static_cast<std::uint16_t> (947)); // LoggingSystem_Log(int,LoggingSeverity_t,Color,char const *,...)	000000018012EA10	947
+		detail::log_direct_color = memory::get_module_export (MODULE_BASE ("tier0.dll"), static_cast<std::uint16_t> (961)); // LoggingSystem_Log(int,LoggingSeverity_t,Color,char const *,...)	000000018012A1D0	961
 		if (!detail::log_direct_color) {
 			return false;
 		}

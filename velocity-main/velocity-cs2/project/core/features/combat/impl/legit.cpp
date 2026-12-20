@@ -42,20 +42,19 @@ namespace features::combat {
 
 		this->m_target = {};
 
+		if ( !config.aimbot.value && !config.triggerbot.value )
+		{
+			return;
+		}
+
 		if ( !g_shared.can_shoot( cmd, local.controller, false ) )
 		{
 			return;
 		}
 
-		math::vector3 shoot_position{};
-
-		systems::g_prediction.simulate( cmd, local, [ & ]
-			{
-				shoot_position = g_shared.get_interpolated_shoot_position( local.pawn, false );
-
-				ctx.spread = g_shared.get_spread( );
-				ctx.inaccuracy = g_shared.get_inaccuracy( true );
-			} );
+		const auto shoot_position = g_shared.get_eye_position( local.pawn );
+		ctx.spread = g_shared.get_spread( );
+		ctx.inaccuracy = g_shared.get_inaccuracy( true );
 
 		auto detection_angles = view_angles;
 		if ( config.rcs.value && aim_punch.length_sqr( ) > 0.0001f )
@@ -516,7 +515,7 @@ namespace features::combat {
 				{
 					for ( const auto& hb : hitbox_set )
 					{
-						if ( hb.bone < 0 || hb.bone >= 28 )
+						if ( hb.bone < 0 || hb.bone >= 27 )
 						{
 							continue;
 						}
@@ -576,7 +575,7 @@ namespace features::combat {
 
 					for ( const auto& entry : hitbox_set )
 					{
-						if ( entry.bone < 0 || entry.bone >= 28 )
+						if ( entry.bone < 0 || entry.bone >= 27 )
 						{
 							continue;
 						}

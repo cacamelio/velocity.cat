@@ -187,9 +187,10 @@ namespace features::misc {
 		memory::call_vfunc<void> (
 			reinterpret_cast<std::uintptr_t>(this), 77,
 			panel, script,
-			static_cast<const char*>(nullptr),
-			static_cast<std::uint64_t>(0));
+			"",
+			static_cast<std::uint64_t>(1));
 	}
+
 
 	c_ui_engine* c_panorama_ui_engine::get_ui_engine () {
 		return memory::call_vfunc<c_ui_engine*> (
@@ -258,31 +259,26 @@ namespace features::misc {
 			return;
 		}
 
-		c_ui_panel* scoreboard = nullptr;
-
-		for (int i = 0; i < ui_engine->m_panel_count; i++) {
-			panel_data_t* panel_data = &ui_engine->m_panels_array [i];
-			if (!panel_data || !panel_data->m_panel)
-				continue;
-
-			c_ui_panel* panel = panel_data->m_panel;
-			if (!panel || !panel->m_panel_name)
-				continue;
-			const std::string name {panel->m_panel_name};
-
-			logging::console::print (xs ("[scoreboard_weapons] panel[{}] = '{}' ({:p})\n"),
-				i, name, static_cast<const void*> (panel));
-			if (fnv1a::runtime_hash (panel->m_panel_name) == fnv1a::runtime_hash ("Scoreboard")) {
-				scoreboard = panel;
-				break;
-			}
-		}
-
-
-		if (!scoreboard) {
-			logging::console::print (xs ("[scoreboard_weapons] Scoreboard panel not found (count=%d)\n"), ui_engine->m_panel_count);
+		if (!addresses::globals::hud) {
 			return;
 		}
+
+		const auto hud = memory::safe_read<std::uintptr_t> (addresses::globals::hud);
+		if (!hud || !*hud) {
+			return;
+		}
+
+		const auto panel = memory::safe_read<std::uintptr_t> (*hud + 0x8);
+		if (!panel || !*panel) {
+			return;
+		}
+
+		const auto vtable = memory::safe_read<std::uintptr_t> (*panel);
+		if (!vtable || !*vtable) {
+			return;
+		}
+
+		c_ui_panel* scoreboard = reinterpret_cast<c_ui_panel*> (*panel);
 
 		m_ui_engine = ui_engine;
 		m_scoreboard_panel = scoreboard;

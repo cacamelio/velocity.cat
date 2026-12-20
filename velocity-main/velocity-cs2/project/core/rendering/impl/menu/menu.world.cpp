@@ -1,4 +1,5 @@
 #include <pch/pch.hpp>
+#include <core/features/features.hpp>
 #include <core/settings.hpp>
 
 #include "../../rendering.hpp"
@@ -190,7 +191,19 @@ namespace rendering {
 				xui::checkbox( "skybox material", scene.skybox.custom_skybox );
 				if ( xui::begin_popup( "##skybox_popup", 220.0f ) )
 				{
-					xui::slider_int( "skybox id", scene.skybox.selected_skybox, 0, 60, "%d" );
+					const auto& skyboxes = features::world::g_scene.get_skyboxes( );
+					if ( !skyboxes.empty( ) )
+					{
+						std::vector<const char*> names{};
+						names.reserve( skyboxes.size( ) );
+						for ( const auto& skybox : skyboxes )
+						{
+							names.push_back( skybox.display_name.c_str( ) );
+						}
+
+						scene.skybox.selected_skybox.value = std::clamp( scene.skybox.selected_skybox.value, 0, static_cast<int>( skyboxes.size( ) ) - 1 );
+						xui::combo( "skybox", scene.skybox.selected_skybox.value, names.data( ), static_cast<int>( names.size( ) ) );
+					}
 					xui::end_popup( );
 				}
 

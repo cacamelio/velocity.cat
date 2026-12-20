@@ -887,10 +887,6 @@ namespace features::esp::player {
 			return info;
 		}
 
-		if ( memory::read<bool>( game_scene_node + SCHEMA( "CGameSceneNode", "m_bDormant"_hash ) ) )
-		{
-			return info;
-		}
 
 		const auto name_ptr = memory::read<std::uintptr_t>( info.controller + SCHEMA( "CCSPlayerController", "m_sSanitizedPlayerName"_hash ) );
 		if ( name_ptr )

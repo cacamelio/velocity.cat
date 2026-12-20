@@ -274,8 +274,11 @@ namespace features::misc {
 	class removals
 	{
 	public:
-		void on_prepare_scene_material( std::uintptr_t material ) const;
+		void on_prepare_scene_material( std::uintptr_t material );
 		void on_override_view( std::uintptr_t view_setup ) const;
+
+	private:
+		std::unordered_map<std::uintptr_t, float> m_skybox_fog_backup{};
 	};
 
 	class camera
@@ -324,9 +327,28 @@ namespace features::misc {
 	{
 	public:
 		void on_present( );
+		void on_frame_stage_notify( );
+		void on_level_shutdown( );
+		void apply_scene_color( std::uintptr_t object ) const;
 
 	private:
-		int m_connected_frames{};
+		struct config_snapshot
+		{
+			bool enabled{};
+			std::uint32_t packed_color{};
+			float radius{ 300.0f };
+			float z_offset{ 2.0f };
+		};
+
+		void retire_entry( );
+
+		std::mutex m_mutex{};
+		config_snapshot m_config{};
+		std::atomic<std::uintptr_t> m_scene_object{};
+		std::atomic<std::uint32_t> m_packed_color{};
+		std::atomic<float> m_scene_color_scale{};
+		std::uintptr_t m_manager{};
+		std::uintptr_t m_entry{};
 	};
 
 	class other
@@ -344,11 +366,16 @@ namespace features::misc {
 	private:
 		void do_autobuy( ) const;
 		void do_player_alpha_changing( );
-		void do_name_changing( ) const;
+		void do_reveal_radar( ) const;
+		void do_name_changing( );
 		void do_viewmodel_adjust( );
 		void do_femboy_praise( ) const;
 
 		bool m_is_alpha_changed{};
+		bool m_name_changer_active{};
+		std::uintptr_t m_name_changer_controller{};
+		std::string m_original_name{};
+		std::string m_last_sent_name{};
 		float m_last_spawntime{};
 		float m_cached_vm_x{ std::numeric_limits<float>::quiet_NaN( ) };
 		float m_cached_vm_y{ std::numeric_limits<float>::quiet_NaN( ) };

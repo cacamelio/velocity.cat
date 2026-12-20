@@ -169,6 +169,11 @@ namespace features::misc {
 		}
 
 		const auto position = memory::read<math::vector3>( msg + 0x18 );
+		if ( !std::isfinite( position.x ) || !std::isfinite( position.y ) || !std::isfinite( position.z ) || position.length_sqr( ) < 1.0f )
+		{
+			return;
+		}
+
 		const auto global_vars = memory::read<std::uintptr_t>( addresses::globals::global_vars );
 		const auto current_time = memory::read<float>( global_vars + 0x30 );
 
@@ -203,10 +208,23 @@ namespace features::misc {
 			const auto global_vars = memory::read<std::uintptr_t>( addresses::globals::global_vars );
 			const auto current_time = memory::read<float>( global_vars + 0x30 );
 
+			auto position = math::vector3{};
+			auto has_position{ false };
+
+			const auto game_scene_node = memory::read<std::uintptr_t>( data.victim_pawn + SCHEMA( "C_BaseEntity", "m_pGameSceneNode"_hash ) );
+			if ( game_scene_node )
+			{
+				const auto origin = memory::read<math::vector3>( game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ) );
+				const auto view_offset = memory::read<math::vector3>( data.victim_pawn + SCHEMA( "C_BaseModelEntity", "m_vecViewOffset"_hash ) );
+
+				position = origin + view_offset * 0.75f;
+				has_position = true;
+			}
+
 			std::unique_lock lock( this->m_mtx );
 
 			auto best_idx{ SIZE_MAX };
-			auto best_diff{ 0.1f };
+			auto best_diff{ 0.5f };
 
 			for ( auto i = 0ull; i < this->m_pending_hits.size( ); ++i )
 			{
@@ -220,8 +238,25 @@ namespace features::misc {
 
 			if ( best_idx != SIZE_MAX )
 			{
-				const auto position = this->m_pending_hits[ best_idx ].position;
+				position = this->m_pending_hits[ best_idx ].position;
+				has_position = true;
 				this->m_pending_hits.erase( this->m_pending_hits.begin( ) + best_idx );
+			}
+			else
+			{
+				for ( auto it = this->m_pending_shots.rbegin( ); it != this->m_pending_shots.rend( ); ++it )
+				{
+					if ( it->victim_pawn == data.victim_pawn && it->impact_confirmed && current_time - it->impact_time <= 1.0f )
+					{
+						position = it->impact_position;
+						has_position = true;
+						break;
+					}
+				}
+			}
+
+			if ( has_position )
+			{
 				this->m_hitmarkers.push_back( { position, current_time, data.damage } );
 
 				if ( this->m_hitmarkers.size( ) > 10 )
@@ -1875,10 +1910,10 @@ void play_engine_path( const char* sound_path, float volume )
 			this->m_death_effect_loaded = true;
 		}
 
-		auto effect_index{ 0u };
-		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 2, 0ll, 0ll, 0ll, 0 );
+		auto effect_index{ static_cast< std::uint32_t >( -1 ) };
+		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 8, 0ll, 0ll, 0ll, 0 );
 
-		if ( !effect_index )
+		if ( effect_index == static_cast< std::uint32_t >( -1 ) )
 		{
 			return;
 		}
@@ -1932,10 +1967,10 @@ void play_engine_path( const char* sound_path, float volume )
 			this->m_bullet_impact_effect_loaded = true;
 		}
 
-		auto effect_index{ 0u };
-		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 2, 0ll, 0ll, 0ll, 0 );
+		auto effect_index{ static_cast< std::uint32_t >( -1 ) };
+		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 8, 0ll, 0ll, 0ll, 0 );
 
-		if ( !effect_index )
+		if ( effect_index == static_cast< std::uint32_t >( -1 ) )
 		{
 			return;
 		}
@@ -1984,10 +2019,10 @@ void play_engine_path( const char* sound_path, float volume )
 			this->m_bullet_tracers_loaded = true;
 		}
 
-		auto effect_index{ 0u };
-		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 2, 0ll, 0ll, 0ll, 0 );
+		auto effect_index{ static_cast< std::uint32_t >( -1 ) };
+		memory::call<int*>(PATTERN (patterns::particle_create_effect), particle_manager, &effect_index, particle_path, 8, 0ll, 0ll, 0ll, 0 );
 
-		if ( !effect_index )
+		if ( effect_index == static_cast< std::uint32_t >( -1 ) )
 		{
 			return;
 		}

@@ -61,9 +61,32 @@ namespace systems {
 			}
 		}
 
-		base->mutable_buttons_pb( )->set_buttonstate1( this->m_current_cmd->buttons.value );
-		base->mutable_buttons_pb( )->set_buttonstate2( this->m_current_cmd->buttons.value_changed );
-		base->mutable_buttons_pb( )->set_buttonstate3( this->m_current_cmd->buttons.value_scroll );
+		auto buttons = const_cast< proto::in_button_state_pb* >( base->buttons_pb( ) );
+		if ( !buttons )
+		{
+			const auto raw_base = reinterpret_cast< std::uintptr_t >( base ) - proto::message_impl_offset;
+			const auto arena_bits = memory::read< std::uintptr_t >( raw_base + 0x08 );
+			auto arena = arena_bits & ~0x3ull;
+			if ( arena_bits & 1 )
+			{
+				arena = memory::read< std::uintptr_t >( arena );
+			}
+
+			const auto raw_buttons = memory::call< void* >( PATTERN (patterns::button_state_alloc), arena );
+			if ( raw_buttons )
+			{
+				base->m_buttons_pb = reinterpret_cast< proto::in_button_state_pb* >( raw_buttons );
+				buttons = proto::impl_ptr< proto::in_button_state_pb >( raw_buttons );
+			}
+		}
+
+		if ( buttons )
+		{
+			base->m_has_bits.set( 0x2u );
+			buttons->set_buttonstate1( this->m_current_cmd->buttons.value );
+			buttons->set_buttonstate2( this->m_current_cmd->buttons.value_changed );
+			buttons->set_buttonstate3( this->m_current_cmd->buttons.value_scroll );
+		}
 
 		this->calculate_crc( base );
 	}

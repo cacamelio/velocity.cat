@@ -3,6 +3,15 @@
 
 namespace features::changer {
 
+	namespace detail
+	{
+		void set_mesh_group_mask( std::uintptr_t entity, std::uint64_t mask );
+		void build_modern_skin( std::uintptr_t iv, std::uintptr_t model );
+		void release_composite_materials( std::uintptr_t entity, bool stamp_generation );
+		void remove_attributes( std::uintptr_t iv );
+		void create_attributes( std::uintptr_t iv, int paint_kit, float wear, int seed, int stat_trak );
+	}
+
 	class econ_item_system
 	{
 	public:
@@ -188,17 +197,18 @@ namespace features::changer {
 
 	private:
 		void apply( std::uintptr_t weapon, std::uintptr_t iv, std::uint32_t handle, std::uint32_t active_handle, std::uintptr_t pawn, const settings::changer::applied_skin* skin, std::uint32_t account_id );
-		void rebuild_paint( std::uintptr_t weapon, std::uint32_t handle, std::uint32_t active_handle, std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
-		void update_view_model( std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
+		void rebuild_paint( std::uintptr_t weapon, std::uintptr_t iv, std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
+		void update_view_model( std::uintptr_t pawn, std::uintptr_t iv, const econ_item_system::paint_kit* pk );
 		[[nodiscard]] std::uintptr_t find_hud_model_weapon( std::uintptr_t pawn );
-		void clear_hud_icon( std::uintptr_t iv );
-		void schedule_hud_clear( std::uintptr_t iv );
+		void clear_hud_icon( std::uintptr_t iv, std::uintptr_t weapon );
+		void schedule_hud_clear( std::uintptr_t iv, std::uintptr_t weapon );
 		void process_hud_clear( );
 
 		std::uint32_t m_last_active_handle{};
 		std::uintptr_t m_tracked_pawn{};
 		std::unordered_map<std::uint32_t, int> m_applied_weapons{};
 		std::uintptr_t m_pending_hud_iv{};
+		std::uintptr_t m_pending_hud_weapon{};
 		std::chrono::steady_clock::time_point m_hud_clear_time{};
 	};
 
@@ -226,11 +236,11 @@ namespace features::changer {
 		void apply( std::uintptr_t weapon, std::uintptr_t iv, const econ_item_system::item_def* def, const settings::changer::applied_skin* skin, std::uint32_t account_id, std::uintptr_t active_weapon, std::uintptr_t pawn );
 		void restore( std::uintptr_t weapon, std::uintptr_t iv, std::uintptr_t active_weapon, std::uintptr_t pawn );
 		void update_model( std::uintptr_t weapon, std::uintptr_t iv, std::uint16_t def_index );
-		void update_view_model( std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
+		void update_view_model( std::uintptr_t pawn, std::uintptr_t iv, const econ_item_system::paint_kit* pk );
 		[[nodiscard]] std::uintptr_t find_hud_model_weapon( std::uintptr_t pawn );
-		void rebuild_paint( std::uintptr_t weapon, std::uintptr_t active_weapon, std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
-		void clear_hud_icon( std::uintptr_t iv );
-		void schedule_hud_clear( std::uintptr_t iv );
+		void rebuild_paint( std::uintptr_t weapon, std::uintptr_t iv, std::uintptr_t pawn, const econ_item_system::paint_kit* pk );
+		void clear_hud_icon( std::uintptr_t iv, std::uintptr_t weapon );
+		void schedule_hud_clear( std::uintptr_t iv, std::uintptr_t weapon );
 		void process_hud_clear( );
 
 		original_state m_original{};
@@ -238,6 +248,7 @@ namespace features::changer {
 		std::uintptr_t m_tracked_pawn{};
 		bool m_overridden{};
 		std::uintptr_t m_pending_hud_iv{};
+		std::uintptr_t m_pending_hud_weapon{};
 		std::chrono::steady_clock::time_point m_hud_clear_time{};
 	};
 

@@ -18,6 +18,7 @@ namespace security {
 		};
 
 		bool initialize( );
+		void record( std::uintptr_t module_base, std::uint32_t crc32 );
 		cached_hash* get( std::uintptr_t module_base );
 
 	} // namespace integrity
@@ -31,6 +32,7 @@ namespace security {
 		};
 
 		void add( std::uintptr_t base, std::size_t size );
+		void remove( std::uintptr_t base );
 		void add_module( HMODULE module );
 		bool is_protected( const void* address, std::size_t size );
 
@@ -47,6 +49,7 @@ namespace security {
 
 		void add( std::uintptr_t target, const std::uint8_t* bytes, std::size_t length );
 		hook_info* get( std::uintptr_t address );
+		bool copy_original( std::uintptr_t address, std::size_t size, std::uint8_t* out );
 
 	} // namespace prologues
 

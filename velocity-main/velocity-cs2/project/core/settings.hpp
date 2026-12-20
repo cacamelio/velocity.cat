@@ -24,8 +24,8 @@ namespace settings {
 
 				config::val<float> max_fov{ 180.0f };
 
-				config::val<int> hitchance{ 80 };
-				config::val<int> min_damage{ 101 };
+				config::val<int> hitchance{ 60 };
+				config::val<int> min_damage{ 30 };
 
 				config::val<int> min_damage_override_value{ 11 };
 				xui::setting min_damage_override{ false, {}, "min damage override", "ragebot" };
@@ -1439,7 +1439,7 @@ namespace settings {
 			struct skyboxing
 			{
 				xui::setting custom_skybox{ true, {}, "skybox material", "scene" };
-				config::val<int> selected_skybox{ 60, "scene", "selected skybox" };
+				config::val<int> selected_skybox{ 0, "scene", "selected skybox" };
 
 				xui::setting custom_color{ true, {}, "skybox color", "scene" };
 				config::col skybox_color{ { 249, 103, 206, 255 }, "scene", "skybox color value" };

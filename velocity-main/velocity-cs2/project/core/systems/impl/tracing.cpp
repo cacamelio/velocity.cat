@@ -102,7 +102,7 @@ namespace systems {
 		ray ray{};
 		result result{};
 
-		memory::call<bool>(PATTERN (patterns::trace_ray_entity), addresses::globals::game_trace_manager, &ray, &start, &end, target_entity, &filter, &result );
+		memory::call<bool>(PATTERN (patterns::trace_ray_entity), addresses::globals::game_trace_manager, &ray, &start, &end, target_entity, &filter, &result, 4 );
 
 		return result;
 	}
@@ -138,7 +138,7 @@ namespace systems {
 	{
 		result result{};
 
-		memory::call<void>(PATTERN (patterns::trace_hull), movement_services + 1592, &result, &start, &end, &bbox, &filter );
+		memory::call<void>(PATTERN (patterns::trace_hull), movement_services + 0x7b0, &result, &start, &end, &bbox, &filter );
 
 		return result;
 	}

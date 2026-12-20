@@ -43,7 +43,7 @@ namespace addresses::globals {
 		prediction_player      = PATTERN (patterns::prediction_player);
 		planted_c4             = PATTERN (patterns::planted_c4);
 		item_system            = PATTERN (patterns::item_system);
-		net_client             = PATTERN (patterns::net_client);
+		net_client             = INTERFACE_ ("NetworkClientService_001");
 		frame_input_ring_idx   = PATTERN (patterns::frame_input_ring_idx);
 		frame_input_ring_base  = PATTERN (patterns::frame_input_ring_base);
 		prediction_state       = PATTERN (patterns::prediction_state);

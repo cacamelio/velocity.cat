@@ -21,6 +21,42 @@ namespace hooks {
 			return false;
 		}
 
+		const auto create_optional = [ ]( hooking::jmp& hook, void* detour, const char* name, const std::uintptr_t address )
+		{
+			if ( !address )
+			{
+				logging::console::print( xs( "skipping unavailable vac hook: {}" ), name );
+				return;
+			}
+
+			if ( !hooking::manager::create( { { &hook, detour, name, address } } ) )
+			{
+				logging::console::print( xs( "failed to initialize vac hook: {}" ), name );
+			}
+		};
+
+		create_optional( m_inventory_response_dispatcher, reinterpret_cast< void* >( &inventory_response_dispatcher ), xs( "vac_inventory_response_dispatcher" ), PATTERN (patterns::vac_inventory_response_dispatcher) );
+		create_optional( m_scan_interface_pointers_crc, reinterpret_cast< void* >( &scan_interface_pointers_crc ), xs( "vac_scan_interface_pointers_crc" ), PATTERN (patterns::vac_scan_interface_pointers_crc) );
+		create_optional( m_build_telemetry, reinterpret_cast< void* >( &build_telemetry ), xs( "vac_build_telemetry" ), PATTERN (patterns::vac_build_telemetry) );
+		create_optional( m_send_dll_status, reinterpret_cast< void* >( &send_dll_status ), xs( "vac_send_dll_status" ), PATTERN (patterns::vac_send_dll_status) );
+		create_optional( m_exception_handler, reinterpret_cast< void* >( &exception_handler ), xs( "vac_exception_handler" ), PATTERN (patterns::vac_exception_handler) );
+		create_optional( m_register_veh_handler, reinterpret_cast< void* >( &register_veh_handler ), xs( "vac_register_veh_handler" ), PATTERN (patterns::vac_register_veh_handler) );
+		create_optional( m_collect_thread_diagnostics, reinterpret_cast< void* >( &collect_thread_diagnostics ), xs( "vac_collect_thread_diagnostics" ), PATTERN (patterns::vac_collect_thread_diagnostics) );
+		create_optional( m_dump_veh_chain, reinterpret_cast< void* >( &dump_veh_chain ), xs( "vac_dump_veh_chain" ), PATTERN (patterns::vac_dump_veh_chain) );
+		create_optional( m_serialize_stack_frames, reinterpret_cast< void* >( &serialize_stack_frames ), xs( "vac_serialize_stack_frames" ), PATTERN (patterns::vac_serialize_stack_frames) );
+		create_optional( m_serialize_debug_monitor, reinterpret_cast< void* >( &serialize_debug_monitor ), xs( "vac_serialize_debug_monitor" ), PATTERN (patterns::vac_serialize_debug_monitor) );
+		create_optional( m_send_extra_userdata_164, reinterpret_cast< void* >( &send_extra_userdata_164 ), xs( "vac_send_extra_userdata_164" ), PATTERN (patterns::vac_send_extra_userdata_164) );
+		create_optional( m_collect_thread_info, reinterpret_cast< void* >( &collect_thread_info ), xs( "vac_collect_thread_info" ), PATTERN (patterns::vac_collect_thread_info) );
+		create_optional( m_verification_monitor_init, reinterpret_cast< void* >( &verification_monitor_init ), xs( "vac_verification_monitor_init" ), PATTERN (patterns::vac_verification_monitor_init) );
+		create_optional( m_module_range_cache_check, reinterpret_cast< void* >( &module_range_cache_check ), xs( "vac_module_range_cache_check" ), PATTERN (patterns::vac_module_range_cache_check) );
+		create_optional( m_monitor_field_access, reinterpret_cast< void* >( &monitor_field_access ), xs( "vac_monitor_field_access" ), PATTERN (patterns::vac_monitor_field_access) );
+		create_optional( m_ret_tracker_rate_limited_send, reinterpret_cast< void* >( &ret_tracker_rate_limited_send ), xs( "vac_ret_tracker_rate_limited_send" ), PATTERN (patterns::vac_ret_tracker_rate_limited_send) );
+
+		const auto main_module = GetModuleHandleW( nullptr );
+		const auto bsecure_export = main_module ? reinterpret_cast< std::uintptr_t >( GetProcAddress( main_module, xs( "BSecureAllowed" ) ) ) : 0;
+		create_optional( m_bsecure_allowed, reinterpret_cast< void* >( &bsecure_allowed ), xs( "cs2_bs_secure_allowed" ), bsecure_export );
+
+		logging::console::print( xs( "vac hooks initialized" ) );
 		return true;
 	}
 
@@ -29,6 +65,23 @@ namespace hooks {
 		m_analyze_pe_module.reset( );
 		m_build_diagnostic_response.reset( );
 		m_string_copy.reset( );
+		m_inventory_response_dispatcher.reset( );
+		m_scan_interface_pointers_crc.reset( );
+		m_build_telemetry.reset( );
+		m_send_dll_status.reset( );
+		m_exception_handler.reset( );
+		m_register_veh_handler.reset( );
+		m_collect_thread_diagnostics.reset( );
+		m_dump_veh_chain.reset( );
+		m_serialize_stack_frames.reset( );
+		m_serialize_debug_monitor.reset( );
+		m_send_extra_userdata_164.reset( );
+		m_collect_thread_info.reset( );
+		m_verification_monitor_init.reset( );
+		m_module_range_cache_check.reset( );
+		m_monitor_field_access.reset( );
+		m_ret_tracker_rate_limited_send.reset( );
+		m_bsecure_allowed.reset( );
 	}
 
 	static auto make_gradient_label (const char* text, std::uint8_t sr, std::uint8_t sg, std::uint8_t sb, std::uint8_t er, std::uint8_t eg, std::uint8_t eb) -> std::string {
@@ -84,7 +137,14 @@ namespace hooks {
 			return result;
 		}
 
-		const auto cached = security::integrity::get( module_base );
+		auto cached = security::integrity::get( module_base );
+		if ( !cached || !cached->valid )
+		{
+			const auto real_crc = memory::read<std::uint32_t>( out_info + 12 );
+			security::integrity::record( module_base, real_crc );
+			cached = security::integrity::get( module_base );
+		}
+
 		if ( cached && cached->valid )
 		{
 			const auto vac_crc = memory::read<std::uint32_t>( out_info + 12 );
@@ -120,7 +180,11 @@ namespace hooks {
 
 				if ( security::regions::is_protected( address, size ) )
 				{
+					// Zero both the address and the length. The original handler copies
+					// `size` bytes from `address`; nulling only the pointer would make it
+					// memcpy from null when it processes this entry.
 					memory::write<void*>( diag + 48, nullptr );
+					memory::write<std::uint32_t>( diag + 64, 0 );
 					logging::console::print( xs( "tried to dump memory at: 0x{:X} size {} [vac]" ), reinterpret_cast< std::uintptr_t >( address ), size );
 					chat_print ("vac", 0xFF, 0x4C, 0x4C, 0xFF, 0xA0, 0x00,
 					std::format ("tried to dump our memory at 0x{:X} ({} bytes) - blocked",
@@ -158,29 +222,88 @@ namespace hooks {
 	std::intptr_t __fastcall vac::string_copy( void* dest, const void* src, std::uintptr_t size )
 	{
 		const auto src_addr = reinterpret_cast< std::uintptr_t >( src );
-		const auto prologue = security::prologues::get( src_addr );
 
-		if ( prologue )
+		if ( !src || !size || size > 0x100000 )
 		{
-			const auto copy_size = std::min<std::size_t>( size, prologue->length );
+			return m_string_copy.call<std::intptr_t>( dest, src, size );
+		}
 
-			std::uint8_t clean_buffer[ 64 ]{};
-			std::memcpy( clean_buffer, prologue->bytes, copy_size );
+		std::vector<std::uint8_t> clean( size );
+		std::memcpy( clean.data( ), src, size );
 
-			if ( size > copy_size )
-			{
-				std::memcpy( clean_buffer + copy_size, reinterpret_cast< const void* >( src_addr + copy_size ), std::min<std::size_t>( size - copy_size, sizeof( clean_buffer ) - copy_size ) );
-			}
-
-			chat_print ("vac", 0xFF, 0x4C, 0x4C, 0xFF, 0xA0, 0x00,
-			std::format ("tried to read our bytes at 0x{:X} ({} bytes) - fed it garbage",
-						src_addr, size).c_str ());
+		if ( security::prologues::copy_original( src_addr, size, clean.data( ) ) )
+		{
 			logging::console::print( xs( "spoofed function bytes at 0x{:X} size {} [vac]" ), src_addr, size );
-
-			return m_string_copy.call<std::intptr_t>( dest, clean_buffer, size );
+			return m_string_copy.call<std::intptr_t>( dest, clean.data( ), size );
 		}
 
 		return m_string_copy.call<std::intptr_t>( dest, src, size );
+	}
+
+#define VAC_FORWARD_IMPL( name ) \
+	std::uintptr_t __fastcall vac::name( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 ) \
+	{ \
+		return m_##name.call<std::uintptr_t>( a1, a2, a3, a4 ); \
+	}
+
+	VAC_FORWARD_IMPL( inventory_response_dispatcher )
+	VAC_FORWARD_IMPL( scan_interface_pointers_crc )
+	VAC_FORWARD_IMPL( build_telemetry )
+	VAC_FORWARD_IMPL( send_dll_status )
+	VAC_FORWARD_IMPL( register_veh_handler )
+	VAC_FORWARD_IMPL( collect_thread_diagnostics )
+	VAC_FORWARD_IMPL( dump_veh_chain )
+	VAC_FORWARD_IMPL( serialize_stack_frames )
+	VAC_FORWARD_IMPL( serialize_debug_monitor )
+	VAC_FORWARD_IMPL( send_extra_userdata_164 )
+	VAC_FORWARD_IMPL( collect_thread_info )
+	VAC_FORWARD_IMPL( verification_monitor_init )
+	VAC_FORWARD_IMPL( module_range_cache_check )
+
+#undef VAC_FORWARD_IMPL
+
+	std::uintptr_t __fastcall vac::exception_handler( EXCEPTION_POINTERS* exception_info )
+	{
+		if ( exception_info && exception_info->ExceptionRecord )
+		{
+			const auto address = reinterpret_cast< std::uintptr_t >( exception_info->ExceptionRecord->ExceptionAddress );
+			if ( security::regions::is_protected( reinterpret_cast< void* >( address ), 1 ) )
+			{
+				return EXCEPTION_CONTINUE_SEARCH;
+			}
+
+			const auto code = exception_info->ExceptionRecord->ExceptionCode;
+			if ( ( code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_SINGLE_STEP ) && exception_info->ExceptionRecord->NumberParameters > 1 )
+			{
+				const auto fault_address = exception_info->ExceptionRecord->ExceptionInformation[ 1 ];
+				if ( security::regions::is_protected( reinterpret_cast< void* >( fault_address ), 1 ) )
+				{
+					return EXCEPTION_CONTINUE_SEARCH;
+				}
+			}
+		}
+
+		return m_exception_handler.call<std::uintptr_t>( exception_info );
+	}
+
+	std::uintptr_t __fastcall vac::monitor_field_access( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t )
+	{
+		// Field-access reports are optional event telemetry. Returning cleanly
+		// looks like "no event" instead of sending an empty/blocks response.
+		return 0;
+	}
+
+	std::uintptr_t __fastcall vac::ret_tracker_rate_limited_send( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t )
+	{
+		return 0;
+	}
+
+	std::uintptr_t __fastcall vac::bsecure_allowed( std::uintptr_t, std::uintptr_t, std::uintptr_t )
+	{
+		// VAC's CDllVerificationMonitor treats pfnBSecureAllowed(0, 0, 0) == 0
+		// as "unsigned module present". Report a plausible secure/allowed state
+		// instead of the real failure caused by our loaded module.
+		return 1;
 	}
 
 } // namespace hooks

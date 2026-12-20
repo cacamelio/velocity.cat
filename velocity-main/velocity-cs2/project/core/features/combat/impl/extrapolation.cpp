@@ -102,7 +102,7 @@ namespace features::combat {
 			return std::nullopt;
 		}
 
-		const auto net_client = memory::read<std::uintptr_t>( addresses::globals::net_client );
+		const auto net_client = addresses::globals::net_client;
 		if ( !net_client )
 		{
 			return std::nullopt;

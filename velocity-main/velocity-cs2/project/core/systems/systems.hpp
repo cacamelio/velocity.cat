@@ -285,21 +285,25 @@ namespace systems {
 		};
 
 		void update( std::uintptr_t view );
+		void update_matrix( );
 
 		[[nodiscard]] math::vector2 project( const math::vector3& world_pos );
 		[[nodiscard]] projection project_full( const math::vector3& world_pos ) const;
 		[[nodiscard]] bool projection_valid( const math::vector2& screen_pos ) { return screen_pos.x != this->k_invalid && screen_pos.y != this->k_invalid; }
 
-		[[nodiscard]] bool has_camera( ) const { return this->m_fov != this->k_invalid; }
+		[[nodiscard]] bool has_camera( ) const { return this->m_matrix_valid.load( std::memory_order_acquire ); }
 		[[nodiscard]] math::vector3 origin( ) const { return this->m_origin; }
 		[[nodiscard]] math::vector3 angles( ) const { return this->m_angles; }
 		[[nodiscard]] float fov( ) const { return this->m_fov; }
-		[[nodiscard]] const math::matrix4x4& matrix( ) const { return this->m_matrix; }
+		[[nodiscard]] math::matrix4x4 matrix( ) const { std::scoped_lock lock( this->m_matrix_mtx ); return this->m_matrix; }
 
 	private:
 		static constexpr auto k_invalid{ 0xdead };
 
+		mutable std::mutex m_matrix_mtx{};
+		std::atomic<bool> m_matrix_valid{};
 		math::matrix4x4 m_matrix{};
+
 		math::vector3 m_origin{};
 		math::vector3 m_angles{};
 		float m_fov{};
@@ -416,7 +420,7 @@ namespace systems {
 
 		struct trace_array_element
 		{
-			std::byte pad0[ 0x30 ];
+			std::byte pad0[ 0x38 ];
 		};
 
 		struct trace_data
@@ -431,10 +435,14 @@ namespace systems {
 			int num_hits;
 			int unknown5;
 			void* hit_array_pointer;
-			std::byte pad1[ 0xc8 ];
+			int hit_capacity{ 8 };
+			int hit_flags{ static_cast< int >( 0x80000000 ) };
+			std::byte hit_elements[ 0xc0 ];
 			math::vector3 start;
-			math::vector3 end;
-			std::byte pad2[ 0x50 ];
+			math::vector3 direction;
+			float fraction{ 1.0f };
+			bool unknown6;
+			std::byte pad1[ 0x4b ];
 		};
 
 		struct player_movement_filter

@@ -86,8 +86,8 @@ namespace rendering {
 
         float m_x{ 100.0f };
         float m_y{ 100.0f };
-        float m_w{ 700.0f };
-        float m_h{ 450.0f };
+        float m_w{ 820.0f };
+        float m_h{ 620.0f };
         float m_body_x{};
         float m_body_y{};
         float m_body_w{};

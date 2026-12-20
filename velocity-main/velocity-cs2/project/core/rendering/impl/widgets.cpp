@@ -72,7 +72,7 @@ namespace rendering {
 
 		if ( local.controller )
 		{
-			const auto net_for_tick = memory::read<std::uintptr_t>( addresses::globals::net_client );
+			const auto net_for_tick = addresses::globals::net_client;
 			const auto tick_state   = net_for_tick ? memory::call_vfunc<std::uintptr_t>( net_for_tick, 23 ) : 0;
 			const auto server_tick  = tick_state   ? memory::read<int>( tick_state + 892 ) : 0;
 			const auto gv           = memory::read<std::uintptr_t>( addresses::globals::global_vars );

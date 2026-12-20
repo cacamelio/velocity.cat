@@ -11,7 +11,12 @@ namespace systems {
     {
         set result{};
 
-        const auto model_handle = seh ? memory::safe_read<std::uintptr_t>( game_scene_node + 0x210 ).value_or( 0 ) : memory::read<std::uintptr_t>( game_scene_node + 0x210 );
+        auto model_handle = seh ? memory::safe_read<std::uintptr_t>( game_scene_node + 0x1e0 ).value_or( 0 ) : memory::read<std::uintptr_t>( game_scene_node + 0x1e0 );
+        if ( !model_handle )
+        {
+            model_handle = seh ? memory::safe_read<std::uintptr_t>( game_scene_node + 0x210 ).value_or( 0 ) : memory::read<std::uintptr_t>( game_scene_node + 0x210 );
+        }
+
         if ( !model_handle )
         {
             return result;
@@ -29,7 +34,20 @@ namespace systems {
             return result;
         }
 
-        const auto hitbox_set = memory::read<std::uintptr_t>( render_meshes + 0x150 );
+        std::uintptr_t hitbox_set{};
+
+        const auto set_count = memory::read<int>( render_meshes + 0x174 );
+        if ( set_count > 0 && set_count <= 32 )
+        {
+            const auto storage_flags = memory::read<std::uint32_t>( render_meshes + 0x164 );
+            hitbox_set = ( storage_flags & 0x7fffffff ) ? memory::read<std::uintptr_t>( render_meshes + 0x168 ) : render_meshes + 0x168;
+        }
+
+        if ( !hitbox_set )
+        {
+            hitbox_set = memory::read<std::uintptr_t>( render_meshes + 0x150 );
+        }
+
         if ( !hitbox_set )
         {
             return result;

@@ -90,6 +90,24 @@ namespace security::integrity {
 		return !detail::cached_hashes.empty ();
 	}
 
+	void record (std::uintptr_t module_base, std::uint32_t crc32) {
+		if (!module_base || !crc32) {
+			return;
+		}
+
+		for (auto& entry : detail::cached_hashes) {
+			if (entry.module_base == module_base) {
+				if (!entry.valid) {
+					entry.crc32 = crc32;
+					entry.valid = true;
+				}
+				return;
+			}
+		}
+
+		detail::cached_hashes.push_back ({ module_base, crc32, true });
+	}
+
 	cached_hash* get (std::uintptr_t module_base) {
 		for (auto& entry : detail::cached_hashes) {
 			if (entry.module_base == module_base) {

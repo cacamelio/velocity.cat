@@ -4,13 +4,14 @@
 #include <core/systems/systems.hpp>
 #include <core/settings.hpp>
 #include <core/features/features.hpp>
+#include "../primitive_buffer.hpp"
 
 namespace features::esp::item {
 
 	bool chams::on_generate_primitives( std::uintptr_t owner_entity, std::uint32_t owner_hash, std::uintptr_t scene_object, std::uintptr_t primitive_buffer, void( __fastcall* original_fn )( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t ), std::uintptr_t a1, std::uintptr_t scene_view )
 	{
 		const auto& chams_cfg = settings::g_esp.m_item.m_chams;
-		if ( !chams_cfg.enabled.value )
+		if ( !chams_cfg.is_active( this->get_item_group( owner_hash ) ) )
 		{
 			return false;
 		}
@@ -38,11 +39,6 @@ namespace features::esp::item {
 		}
 
 		const auto& cfg = chams_cfg.get_group( group_id );
-		if ( !cfg.enabled.value )
-		{
-			return false;
-		}
-
 		if ( !cfg.primary.enabled.value && !cfg.secondary.enabled.value )
 		{
 			return false;
@@ -69,18 +65,18 @@ namespace features::esp::item {
 
 	void chams::apply_layer( std::uintptr_t primitive_buffer, void( __fastcall* original_fn )( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t ), std::uintptr_t a1, std::uintptr_t scene_object, std::uintptr_t scene_view, const xdraw::color& color, settings::esp::cham_ids material_id )
 	{
-		const auto prev_count = memory::read<std::int32_t>( primitive_buffer + 0xc );
-
-		original_fn( a1, scene_object, scene_view, primitive_buffer );
-
-		const auto new_count = memory::read<std::int32_t>( primitive_buffer + 0xc );
-		if ( prev_count >= new_count )
+		const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto prev_count = before.count( );
+		if ( prev_count < 0 )
 		{
 			return;
 		}
 
-		const auto primitives_ptr = memory::read<std::uintptr_t>( primitive_buffer );
-		if ( !primitives_ptr )
+		original_fn( a1, scene_object, scene_view, primitive_buffer );
+
+		const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto new_count = after.count( );
+		if ( prev_count >= new_count )
 		{
 			return;
 		}
@@ -93,9 +89,7 @@ namespace features::esp::item {
 
 		for ( auto i = prev_count; i < new_count; ++i )
 		{
-			const auto primitive = primitives_ptr + ( static_cast< std::size_t >( i ) * 0x68 );
-			memory::write( primitive + 0x20, material );
-			memory::write( primitive + 0x50, color );
+			::features::esp::detail::replace_primitive( after.at( i ), material, color );
 		}
 	}
 

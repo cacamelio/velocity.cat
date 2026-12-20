@@ -11,7 +11,15 @@ namespace security::regions {
 
 	void add( std::uintptr_t base, std::size_t size )
 	{
-		detail::regions.push_back( { base, size } );
+		if ( base && size )
+		{
+			detail::regions.push_back( { base, size } );
+		}
+	}
+
+	void remove( std::uintptr_t base )
+	{
+		detail::regions.erase( std::remove_if( detail::regions.begin( ), detail::regions.end( ), [ base ]( const region& entry ) { return entry.base == base; } ), detail::regions.end( ) );
 	}
 
 	void add_module( HMODULE module )

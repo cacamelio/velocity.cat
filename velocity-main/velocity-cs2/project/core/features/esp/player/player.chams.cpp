@@ -6,6 +6,7 @@
 #include <core/settings.hpp>
 #include <core/features/features.hpp>
 #include <protection/game_addresses.hpp>
+#include "../primitive_buffer.hpp"
 
 namespace features::esp::player {
 
@@ -101,19 +102,19 @@ namespace features::esp::player {
 				const auto bt_scene_object = this->m_backtrack.get_scene_object( owner_entity );
 				if ( bt_scene_object )
 				{
-					const auto prev_count = memory::read<int>( primitive_buffer + 0xc );
+					const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+					const auto prev_count = before.count( );
 
 					apply_config( chams_cfg.backtrack, bt_scene_object, true );
 
-					const auto new_count = memory::read<int>( primitive_buffer + 0xc );
-					const auto primitives_ptr = memory::read<std::uintptr_t>( primitive_buffer );
+					const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+					const auto new_count = after.count( );
 
-					if ( primitives_ptr && new_count > prev_count )
+					if ( prev_count >= 0 && new_count > prev_count )
 					{
 						for ( auto i = prev_count; i < new_count; ++i )
 						{
-							const auto primitive = primitives_ptr + ( static_cast< std::size_t >( i ) * 0x68 );
-							memory::write<int>( primitive + 0x5c, -1 );
+							::features::esp::detail::mark_primitive_last( after.at( i ) );
 						}
 					}
 				}
@@ -142,16 +143,17 @@ namespace features::esp::player {
 					if (faded_cfg.overlay.enabled.value)
 						faded_cfg.overlay.color.value = fade (faded_cfg.overlay.color.value);
 
-					const auto prev_count = memory::read<int> (primitive_buffer + 0xc);
+					const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+					const auto prev_count = before.count( );
 
 					apply_config (faded_cfg, os_obj, true);
 
-					const auto new_count = memory::read<int> (primitive_buffer + 0xc);
-					const auto prims_ptr = memory::read<std::uintptr_t> (primitive_buffer);
+					const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+					const auto new_count = after.count( );
 
-					if (prims_ptr && new_count > prev_count) {
+					if (prev_count >= 0 && new_count > prev_count) {
 						for (auto i = prev_count; i < new_count; ++i)
-							memory::write<int> (prims_ptr + (static_cast<std::size_t> (i) * 0x68) + 0x5c, -1);
+							::features::esp::detail::mark_primitive_last( after.at( i ) );
 					}
 				}
 			}
@@ -243,7 +245,7 @@ namespace features::esp::player {
 		}
 
 		const auto total = static_cast< int >( count );
-		if ( total <= 1 )
+		if ( total <= 1 || total > ( 1 << 20 ) )
 		{
 			return;
 		}
@@ -252,7 +254,7 @@ namespace features::esp::player {
 
 		for ( auto i = 0; i < total; ++i )
 		{
-			const auto mat = *reinterpret_cast< std::uintptr_t* >( entries + static_cast< std::size_t >( i ) * 0x68 + 0x20 );
+			const auto mat = *reinterpret_cast< std::uintptr_t* >( entries + static_cast< std::size_t >( i ) * ::features::esp::detail::k_primitive_size + ::features::esp::detail::k_primitive_material_offset );
 			if ( this->is_overlay_material( mat ) )
 			{
 				++overlay_count;
@@ -264,7 +266,7 @@ namespace features::esp::player {
 			return;
 		}
 
-		const auto total_bytes = static_cast< std::size_t >( total ) * 0x68;
+		const auto total_bytes = static_cast< std::size_t >( total ) * ::features::esp::detail::k_primitive_size;
 
 		static std::vector<std::uint8_t> shared_buffer;
 		static std::mutex buffer_mutex;
@@ -281,21 +283,21 @@ namespace features::esp::player {
 
 		for ( auto i = 0; i < total; ++i )
 		{
-			const auto entry = entries + static_cast< std::size_t >( i ) * 0x68;
-			if ( !this->is_overlay_material( *reinterpret_cast< std::uintptr_t* >( entry + 0x20 ) ) )
+			const auto entry = entries + static_cast< std::size_t >( i ) * ::features::esp::detail::k_primitive_size;
+			if ( !this->is_overlay_material( *reinterpret_cast< std::uintptr_t* >( entry + ::features::esp::detail::k_primitive_material_offset ) ) )
 			{
-				std::memcpy( tls_buffer.data( ) + write, reinterpret_cast< const void* >( entry ), 0x68 );
-				write += 0x68;
+				std::memcpy( tls_buffer.data( ) + write, reinterpret_cast< const void* >( entry ), ::features::esp::detail::k_primitive_size );
+				write += ::features::esp::detail::k_primitive_size;
 			}
 		}
 
 		for ( auto i = 0; i < total; ++i )
 		{
-			const auto entry = entries + static_cast< std::size_t >( i ) * 0x68;
-			if ( this->is_overlay_material( *reinterpret_cast< std::uintptr_t* >( entry + 0x20 ) ) )
+			const auto entry = entries + static_cast< std::size_t >( i ) * ::features::esp::detail::k_primitive_size;
+			if ( this->is_overlay_material( *reinterpret_cast< std::uintptr_t* >( entry + ::features::esp::detail::k_primitive_material_offset ) ) )
 			{
-				std::memcpy( tls_buffer.data( ) + write, reinterpret_cast< const void* >( entry ), 0x68 );
-				write += 0x68;
+				std::memcpy( tls_buffer.data( ) + write, reinterpret_cast< const void* >( entry ), ::features::esp::detail::k_primitive_size );
+				write += ::features::esp::detail::k_primitive_size;
 			}
 		}
 
@@ -713,18 +715,18 @@ namespace features::esp::player {
 
 	void chams::apply_layer( std::uintptr_t primitive_buffer, void( __fastcall* original_fn )( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t ), std::uintptr_t a1, std::uintptr_t scene_object, std::uintptr_t scene_view, const xdraw::color& color, settings::esp::cham_ids material_id )
 	{
-		const auto prev_count = memory::read<int>( primitive_buffer + 0xc );
-
-		original_fn( a1, scene_object, scene_view, primitive_buffer );
-
-		const auto new_count = memory::read<int>( primitive_buffer + 0xc );
-		if ( prev_count >= new_count )
+		const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto prev_count = before.count( );
+		if ( prev_count < 0 )
 		{
 			return;
 		}
 
-		const auto primitives_ptr = memory::read<std::uintptr_t>( primitive_buffer );
-		if ( !primitives_ptr )
+		original_fn( a1, scene_object, scene_view, primitive_buffer );
+
+		const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto new_count = after.count( );
+		if ( prev_count >= new_count )
 		{
 			return;
 		}
@@ -737,9 +739,7 @@ namespace features::esp::player {
 
 		for ( auto i = prev_count; i < new_count; ++i )
 		{
-			const auto primitive = primitives_ptr + ( static_cast< std::size_t >( i ) * 0x68 );
-			memory::write( primitive + 0x20, material );
-			memory::write( primitive + 0x50, color );
+			::features::esp::detail::replace_primitive( after.at( i ), material, color );
 		}
 	}
 
@@ -751,27 +751,25 @@ namespace features::esp::player {
 			return;
 		}
 
-		const auto prev_count = memory::read<int>( primitive_buffer + 0xc );
-
-		original_fn( a1, scene_object, scene_view, primitive_buffer );
-
-		const auto new_count = memory::read<int>( primitive_buffer + 0xc );
-		if ( prev_count >= new_count )
+		const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto prev_count = before.count( );
+		if ( prev_count < 0 )
 		{
 			return;
 		}
 
-		const auto primitives_ptr = memory::read<std::uintptr_t>( primitive_buffer );
-		if ( !primitives_ptr )
+		original_fn( a1, scene_object, scene_view, primitive_buffer );
+
+		const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto new_count = after.count( );
+		if ( prev_count >= new_count )
 		{
 			return;
 		}
 
 		for ( auto i = prev_count; i < new_count; ++i )
 		{
-			const auto primitive = primitives_ptr + ( static_cast< std::size_t >( i ) * 0x68 );
-			memory::write( primitive + 0x20, material );
-			memory::write( primitive + 0x50, color );
+			::features::esp::detail::replace_primitive( after.at( i ), material, color );
 		}
 
 		this->add_overlay_material( material );
@@ -779,27 +777,31 @@ namespace features::esp::player {
 
 	void chams::apply_clone( std::uintptr_t primitive_buffer, void( __fastcall* original_fn )( std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t ), std::uintptr_t a1, std::uintptr_t scene_object, std::uintptr_t scene_view, systems::materials::clone_type type )
 	{
-		const auto prev_count = memory::read<int>( primitive_buffer + 0xc );
-
-		original_fn( a1, scene_object, scene_view, primitive_buffer );
-
-		const auto new_count = memory::read<int>( primitive_buffer + 0xc );
-		if ( prev_count >= new_count )
+		const auto before = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto prev_count = before.count( );
+		if ( prev_count < 0 )
 		{
 			return;
 		}
 
-		const auto primitives_ptr = memory::read<std::uintptr_t>( primitive_buffer );
-		if ( !primitives_ptr )
+		original_fn( a1, scene_object, scene_view, primitive_buffer );
+
+		const auto after = ::features::esp::detail::read_primitive_buffer( primitive_buffer );
+		const auto new_count = after.count( );
+		if ( prev_count >= new_count )
 		{
 			return;
 		}
 
 		for ( auto i = prev_count; i < new_count; ++i )
 		{
-			const auto primitive = primitives_ptr + ( static_cast< std::size_t >( i ) * 0x68 );
-			const auto orig_mat = memory::read<std::uintptr_t>( primitive + 0x20 );
+			const auto primitive = after.at( i );
+			if ( !primitive )
+			{
+				continue;
+			}
 
+			const auto orig_mat = memory::read<std::uintptr_t>( primitive + ::features::esp::detail::k_primitive_material_offset );
 			if ( !orig_mat )
 			{
 				continue;
@@ -811,7 +813,8 @@ namespace features::esp::player {
 				continue;
 			}
 
-			memory::write( primitive + 0x20, clone );
+			memory::write< std::uintptr_t >( primitive + ::features::esp::detail::k_primitive_material_offset, clone );
+			memory::write< std::uintptr_t >( primitive + ::features::esp::detail::k_primitive_material_copy_offset, clone );
 		}
 	}
 

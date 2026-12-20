@@ -9,10 +9,6 @@ namespace features::esp::item {
 	void overlay::on_render( xdraw::draw_list& draw_list )
 	{
 		const auto& overlay_cfg = settings::g_esp.m_item.m_overlay;
-		if ( !overlay_cfg.enabled.value )
-		{
-			return;
-		}
 
 		for ( const auto& item : systems::g_entities.get_by_type( systems::entities::type::item ) )
 		{

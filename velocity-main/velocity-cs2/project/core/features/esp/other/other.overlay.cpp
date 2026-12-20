@@ -165,13 +165,7 @@ namespace features::esp::other {
 			return;
 		}
 
-		const auto c4_is_planted = memory::read<bool>( addresses::globals::planted_c4 - 0x8 );
-		if ( !c4_is_planted )
-		{
-			return;
-		}
-
-		const auto planted_c4 = memory::read<std::uintptr_t>( memory::read<std::uintptr_t>( addresses::globals::planted_c4 ) );
+		const auto planted_c4 = memory::read<std::uintptr_t>( addresses::globals::planted_c4 );
 		const auto global_vars = memory::read<std::uintptr_t>( addresses::globals::global_vars );
 
 		if ( !planted_c4 || !global_vars )

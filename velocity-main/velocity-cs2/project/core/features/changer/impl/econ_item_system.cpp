@@ -2,9 +2,225 @@
 #include <utilities/memory/memory.hpp>
 #include <utilities/addresses/addresses.hpp>
 #include <utilities/threadpool/threadpool.hpp>
+#include <protection/game_addresses.hpp>
 #include "../changer.hpp"
 
 namespace features::changer {
+
+	namespace detail
+	{
+		struct econ_item_attribute_t
+		{
+			char pad_0000[ 0x30 ];
+			std::uint16_t def_index;
+			char pad_0032[ 2 ];
+			float value;
+			float initial_value;
+			std::int32_t refundable_currency;
+			bool set_bonus;
+			char pad_0041[ 7 ];
+		};
+
+		struct attribute_vector_t
+		{
+			std::int32_t size;
+			std::int32_t pad;
+			std::uintptr_t data;
+			std::int32_t allocation_count;
+			std::int32_t grow_size_and_flags;
+		};
+
+		using alloc_attributes_fn = void* ( __fastcall* )( std::size_t );
+		using free_attributes_fn = void ( __fastcall* )( void* );
+
+		alloc_attributes_fn get_attribute_alloc( )
+		{
+			static const auto fn = [ ]( ) -> alloc_attributes_fn
+				{
+					const auto module = GetModuleHandleA( xs( "tier0.dll" ) );
+					return module ? reinterpret_cast< alloc_attributes_fn >( GetProcAddress( module, xs( "MemAlloc_AllocFunc" ) ) ) : nullptr;
+				}( );
+			return fn;
+		}
+
+		free_attributes_fn get_attribute_free( )
+		{
+			static const auto fn = [ ]( ) -> free_attributes_fn
+				{
+					const auto module = GetModuleHandleA( xs( "tier0.dll" ) );
+					return module ? reinterpret_cast< free_attributes_fn >( GetProcAddress( module, xs( "MemAlloc_FreeFunc" ) ) ) : nullptr;
+				}( );
+			return fn;
+		}
+
+		attribute_vector_t* get_attribute_vector( std::uintptr_t iv )
+		{
+			if ( !iv )
+			{
+				return nullptr;
+			}
+
+			const auto list = iv + SCHEMA( "C_EconItemView", "m_AttributeList"_hash );
+			return reinterpret_cast< attribute_vector_t* >( list + SCHEMA( "CAttributeList", "m_Attributes"_hash ) );
+		}
+
+		void set_float_attribute( econ_item_attribute_t& attribute, std::uint16_t def_index, float value )
+		{
+			attribute.def_index = def_index;
+			attribute.value = value;
+			attribute.initial_value = value;
+		}
+
+		void set_integer_attribute( econ_item_attribute_t& attribute, std::uint16_t def_index, std::int32_t value )
+		{
+			const auto raw = std::bit_cast< float >( value );
+			attribute.def_index = def_index;
+			attribute.value = raw;
+			attribute.initial_value = raw;
+		}
+
+		void remove_attributes( std::uintptr_t iv )
+		{
+			const auto vector = get_attribute_vector( iv );
+			if ( !vector || ( vector->size == 0 && vector->data == 0 ) )
+			{
+				return;
+			}
+
+			const auto data = reinterpret_cast< void* >( vector->data );
+			vector->size = 0;
+			vector->pad = 0;
+			vector->data = 0;
+			vector->allocation_count = 0;
+			vector->grow_size_and_flags = 0;
+
+			if ( data )
+			{
+				if ( const auto free_fn = get_attribute_free( ) )
+				{
+					free_fn( data );
+				}
+			}
+		}
+
+		void create_attributes( std::uintptr_t iv, int paint_kit, float wear, int seed, int stat_trak )
+		{
+			const auto alloc_fn = get_attribute_alloc( );
+			const auto vector = get_attribute_vector( iv );
+			if ( !vector || !alloc_fn || vector->size != 0 || vector->data != 0 )
+			{
+				return;
+			}
+
+			constexpr auto attr_paint{ 6u };
+			constexpr auto attr_seed{ 7u };
+			constexpr auto attr_wear{ 8u };
+			constexpr auto attr_kill_eater{ 80u };
+			constexpr auto attr_kill_eater_score_type{ 81u };
+
+			const auto has_paint = paint_kit > 0;
+			const auto has_stat_trak = stat_trak >= 0;
+			const auto count = ( has_paint ? 3u : 0u ) + ( has_stat_trak ? 2u : 0u );
+			if ( !count )
+			{
+				return;
+			}
+
+			constexpr auto capacity_margin = 8u;
+			const auto capacity = count + capacity_margin;
+			auto* const attributes = static_cast< econ_item_attribute_t* >( alloc_fn( capacity * sizeof( econ_item_attribute_t ) ) );
+			if ( !attributes )
+			{
+				return;
+			}
+
+			std::memset( attributes, 0, capacity * sizeof( econ_item_attribute_t ) );
+			auto index{ 0u };
+
+			if ( has_paint )
+			{
+				set_float_attribute( attributes[ index++ ], attr_paint, static_cast< float >( paint_kit ) );
+				set_float_attribute( attributes[ index++ ], attr_seed, static_cast< float >( std::max( seed, 0 ) ) );
+				set_float_attribute( attributes[ index++ ], attr_wear, std::max( wear, 0.0001f ) );
+			}
+
+			if ( has_stat_trak )
+			{
+				set_integer_attribute( attributes[ index++ ], attr_kill_eater, stat_trak );
+				set_integer_attribute( attributes[ index++ ], attr_kill_eater_score_type, 0 );
+			}
+
+			vector->size = static_cast< std::int32_t >( count );
+			vector->pad = 0;
+			vector->data = reinterpret_cast< std::uintptr_t >( attributes );
+			vector->allocation_count = static_cast< std::int32_t >( capacity );
+			vector->grow_size_and_flags = static_cast< std::int32_t >( 0x40000000u );
+		}
+
+		void set_mesh_group_mask( std::uintptr_t entity, std::uint64_t mask )
+		{
+			if ( !entity )
+			{
+				return;
+			}
+
+			const auto scene_node = memory::read<std::uintptr_t>( entity + SCHEMA( "C_BaseEntity", "m_pGameSceneNode"_hash ) );
+			if ( !scene_node )
+			{
+				return;
+			}
+
+			const auto fn = PATTERN( patterns::weapon_set_mesh_group_mask );
+			if ( fn )
+			{
+				memory::call<void>( fn, scene_node, mask );
+			}
+		}
+
+		void build_modern_skin( std::uintptr_t iv, std::uintptr_t model )
+		{
+			if ( !iv || !model )
+			{
+				return;
+			}
+
+			const auto fn = PATTERN( patterns::build_modern_skin );
+			if ( !fn )
+			{
+				return;
+			}
+
+			memory::call<void>( fn, iv, model, static_cast<std::int64_t>( 0 ), 2048, static_cast<char>( 0 ), static_cast<char>( 0 ), static_cast<void*>( nullptr ) );
+		}
+
+		void release_composite_materials( std::uintptr_t entity, bool stamp_generation )
+		{
+			if ( !entity )
+			{
+				return;
+			}
+
+			const auto owner = memory::find_nonvirtual_base( reinterpret_cast<void*>( entity ), ".?AVCCompositeMaterialOwner@@" );
+			if ( !owner )
+			{
+				return;
+			}
+
+			const auto fn = PATTERN( patterns::release_composite_materials );
+			if ( !fn )
+			{
+				return;
+			}
+
+			__try
+			{
+				memory::call<void>( fn, owner, stamp_generation );
+			}
+			__except ( EXCEPTION_EXECUTE_HANDLER )
+			{
+			}
+		}
+	}
 
 	bool econ_item_system::initialize( )
 	{
@@ -154,10 +370,10 @@ namespace features::changer {
 
 	bool econ_item_system::parse_item_defs( std::uintptr_t schema )
 	{
-		const auto count = memory::read<int>( schema + 0xF8 );
-		const auto array = memory::read<std::uintptr_t>( schema + 0x100 );
+		const auto count = memory::read<int>( schema + 0x128 );
+		const auto array = memory::read<std::uintptr_t>( schema + 0x130 );
 
-		if ( !array || count <= 0 )
+		if ( !array || count <= 0 || count > 10000 )
 		{
 			return false;
 		}
@@ -166,7 +382,7 @@ namespace features::changer {
 
 		for ( auto i = 0; i < count; i++ )
 		{
-			const auto entry_base = array + static_cast< std::uintptr_t >( 24 * i );
+			const auto entry_base = array + static_cast< std::uintptr_t >( 32 * i );
 			const auto def_index = memory::read<int>( entry_base + 16 );
 
 			if ( def_index < -1 )
@@ -174,7 +390,7 @@ namespace features::changer {
 				continue;
 			}
 
-			const auto def_ptr = memory::read<std::uintptr_t>( entry_base + 8 );
+			const auto def_ptr = memory::read<std::uintptr_t>( entry_base + 24 );
 			if ( !def_ptr )
 			{
 				continue;
@@ -186,14 +402,10 @@ namespace features::changer {
 			item.used_by_classes = memory::read<std::uint32_t>( def_ptr + 0x368 );
 			item.rarity = memory::read<std::uint8_t>( def_ptr + 0x42 );
 
-			if ( const auto cls_ptr = memory::read<std::uintptr_t>( def_ptr + 0x248 ); cls_ptr )
-			{
-				item.item_class = memory::read_string( cls_ptr );
-			}
-
 			if ( const auto name_ptr = memory::read<std::uintptr_t>( def_ptr + 0x260 ); name_ptr )
 			{
 				item.name = memory::read_string( name_ptr );
+				item.item_class = item.name;
 			}
 
 			if ( const auto model_ptr = memory::read<std::uintptr_t>( def_ptr + 0x148 ); model_ptr )
@@ -234,13 +446,10 @@ namespace features::changer {
 
 	bool econ_item_system::parse_paint_kits( std::uintptr_t schema )
 	{
-		const auto map_base = schema + 0x2E8;
-		const auto tree_base = map_base + 0x08;
+		const auto count = memory::read<int>( schema + 0x2A0 );
+		const auto nodes = memory::read<std::uintptr_t>( schema + 0x2A8 );
 
-		const auto count = memory::read<int>( tree_base + 0x00 );
-		const auto nodes = memory::read<std::uintptr_t>( tree_base + 0x08 );
-
-		if ( !nodes || count <= 0 )
+		if ( !nodes || count <= 0 || count > 10000 )
 		{
 			return false;
 		}

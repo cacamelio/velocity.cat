@@ -26,9 +26,51 @@ namespace features::misc {
 	void other::on_frame_stage_notify( )
 	{
 		this->do_player_alpha_changing( );
+		this->do_reveal_radar( );
 		this->do_name_changing( );
 		this->do_viewmodel_adjust( );
 		this->do_femboy_praise( );
+	}
+
+	void other::do_reveal_radar( ) const
+	{
+		if ( !settings::g_misc.reveal_radar.value )
+		{
+			return;
+		}
+
+		const auto local = systems::g_local.get( );
+		if ( !local.is_valid( ) )
+		{
+			return;
+		}
+
+		const auto spotted_state_offset = SCHEMA( "C_CSPlayerPawn", "m_entitySpottedState"_hash );
+		const auto spotted_offset = SCHEMA( "EntitySpottedState_t", "m_bSpotted"_hash );
+
+		for ( const auto& player : systems::g_entities.get_by_type( systems::entities::type::player ) )
+		{
+			const auto controller = player.ptr;
+			if ( !controller || !memory::read<bool>( controller + SCHEMA( "CCSPlayerController", "m_bPawnIsAlive"_hash ) ) )
+			{
+				continue;
+			}
+
+			const auto pawn_handle = memory::read<std::uint32_t>( controller + SCHEMA( "CBasePlayerController", "m_hPawn"_hash ) );
+			const auto pawn = systems::g_entities.lookup( pawn_handle );
+			if ( !pawn || pawn == local.view_pawn( ) )
+			{
+				continue;
+			}
+
+			const auto team = memory::read<int>( pawn + SCHEMA( "C_BaseEntity", "m_iTeamNum"_hash ) );
+			if ( !local.is_this_other_team( team ) )
+			{
+				continue;
+			}
+
+			memory::write<bool>( pawn + spotted_state_offset + spotted_offset, true );
+		}
 	}
 
 	void other::do_autobuy( ) const
@@ -140,18 +182,107 @@ namespace features::misc {
 		}
 	}
 
-	void other::do_name_changing( ) const
+	void other::do_name_changing( )
 	{
-		if ( !settings::g_misc.m_name_changer.enabled.value )
+		const auto local = systems::g_local.get( );
+		const auto& cfg = settings::g_misc.m_name_changer;
+
+		const auto submit_name = [ ]( const std::string& display )
+			{
+				if ( display.empty( ) )
+				{
+					return;
+				}
+				other::s_display_name = display;
+				memory::call<void>( PATTERN (patterns::engine_client_cmd), addresses::globals::source2engine_to_client, 0, xs( "setinfo name x" ), 0x7ffef001 );
+			};
+
+		if ( !cfg.enabled.value )
 		{
+			if ( this->m_name_changer_active && local.controller && !this->m_original_name.empty( ) )
+			{
+				submit_name( this->m_original_name );
+			}
+
+			this->m_name_changer_active = false;
+			this->m_name_changer_controller = 0;
+			this->m_original_name.clear( );
+			this->m_last_sent_name.clear( );
+			this->s_display_name.clear( );
 			return;
 		}
 
-		const auto local = systems::g_local.get( );
 		if ( !local.controller )
 		{
 			return;
 		}
+
+		if ( !this->m_name_changer_active )
+		{
+			const auto name_ptr = memory::read<std::uintptr_t>( local.controller + SCHEMA( "CCSPlayerController", "m_sSanitizedPlayerName"_hash ) );
+			this->m_original_name = name_ptr ? memory::read_string( name_ptr, 127 ) : std::string{};
+			if ( this->m_original_name.empty( ) )
+			{
+				this->m_original_name = xs( "Player" );
+			}
+			this->m_name_changer_active = true;
+			this->m_name_changer_controller = local.controller;
+			this->m_last_sent_name.clear( );
+		}
+		else if ( this->m_name_changer_controller != local.controller )
+		{
+			this->m_name_changer_controller = local.controller;
+			this->m_last_sent_name.clear( );
+		}
+
+		std::string display = this->m_original_name;
+		if ( cfg.mode.value == settings::misc::name_changer::mode_type::override_name )
+		{
+			if ( !cfg.text.value.empty( ) )
+			{
+				display = cfg.text.value;
+			}
+		}
+		else
+		{
+			auto tag = std::string( cfg.text.value );
+			if ( tag.empty( ) )
+			{
+				tag = xs( "velocity" );
+			}
+
+			auto visible_tag = tag;
+			if ( cfg.animation.value == settings::misc::name_changer::animation_type::typewriter )
+			{
+				const auto global_vars = memory::read<std::uintptr_t>( addresses::globals::global_vars );
+				const auto curtime = global_vars ? memory::read<float>( global_vars + 0x30 ) : 0.0f;
+				const auto speed = std::max( cfg.speed.value, 0.05f );
+				const auto step = static_cast<int>( curtime / speed );
+				const auto count = static_cast<int>( tag.size( ) );
+				const auto phase_count = count * 2;
+				auto phase = phase_count > 0 ? step % phase_count : 0;
+				if ( phase < 0 )
+				{
+					phase += phase_count;
+				}
+				const auto reveal = phase <= count ? phase : phase_count - phase;
+				visible_tag = tag.substr( 0, static_cast<std::size_t>( std::max( reveal, 0 ) ) );
+			}
+
+			if ( !visible_tag.empty( ) )
+			{
+				display = "[" + visible_tag + "] " + this->m_original_name;
+			}
+		}
+
+		if ( display == this->m_last_sent_name )
+		{
+			return;
+		}
+
+		submit_name( display );
+		this->m_last_sent_name = display;
+		return;
 
 		/// @TODO: impl this properly, this is pure dogshit
 

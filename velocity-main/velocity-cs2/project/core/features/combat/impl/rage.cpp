@@ -968,28 +968,34 @@ namespace features::combat {
 
 		const auto force_body = config.body_aim.value;
 
+		const auto any_configured = std::ranges::any_of( config.hitboxes.values, [ ]( bool v ) { return v; } );
+		const auto hitbox_enabled = [ & ]( int idx )
+			{
+				return any_configured ? config.hitboxes.values[ idx ] : true;
+			};
+
 		std::array<int, 19> scan_order{};
 		auto scan_count{ 0 };
 
-		if ( !force_body && config.hitboxes.values[ 0 ] )
+		if ( !force_body && hitbox_enabled( 0 ) )
 		{
 			scan_order[ scan_count++ ] = 0;
 		}
 
-		if ( config.hitboxes.values[ 1 ] )
+		if ( hitbox_enabled( 1 ) )
 		{
 			scan_order[ scan_count++ ] = 4;
 			scan_order[ scan_count++ ] = 5;
 			scan_order[ scan_count++ ] = 6;
 		}
 
-		if ( config.hitboxes.values[ 2 ] )
+		if ( hitbox_enabled( 2 ) )
 		{
 			scan_order[ scan_count++ ] = 3;
 			scan_order[ scan_count++ ] = 2;
 		}
 
-		if ( config.hitboxes.values[ 3 ] || arms_lethal )
+		if ( hitbox_enabled( 3 ) || arms_lethal )
 		{
 			for ( auto idx : { 13, 14, 15, 16, 17, 18 } )
 			{
@@ -997,7 +1003,7 @@ namespace features::combat {
 			}
 		}
 
-		if ( config.hitboxes.values[ 4 ] || legs_lethal )
+		if ( hitbox_enabled( 4 ) || legs_lethal )
 		{
 			for ( auto idx : { 7, 8, 9, 10 } )
 			{
@@ -1005,7 +1011,7 @@ namespace features::combat {
 			}
 		}
 
-		if ( config.hitboxes.values[ 5 ] || legs_lethal )
+		if ( hitbox_enabled( 5 ) || legs_lethal )
 		{
 			for ( auto idx : { 11, 12 } )
 			{
@@ -1039,7 +1045,7 @@ namespace features::combat {
 				}
 			}
 
-			if ( !hb || hb->bone < 0 || hb->bone >= 28 )
+			if ( !hb || hb->bone < 0 || hb->bone >= 27 )
 			{
 				continue;
 			}
@@ -1095,8 +1101,6 @@ namespace features::combat {
 			return {};
 		}
 
-		const auto needed_hc = config.hitchance_override.value ? static_cast< float >( config.hitchance_override_value ) / 100.0f : static_cast< float >( config.hitchance ) / 100.0f;
-
 		const auto record_applied = !record->is_applied;
 		if ( record_applied )
 		{
@@ -1115,14 +1119,6 @@ namespace features::combat {
 				continue;
 			}
 
-			if ( !shared_ctx.is_jump_scouting && !config.no_spread.value )
-			{
-				const auto rough_hc = g_shared.calculate_hitchance_fast( eye, aim, tp.hitbox, skeleton[ tp.bone_index ], inaccuracy, ctx.spread );
-				if ( rough_hc < ( needed_hc * 0.85f ) )
-				{
-					continue;
-				}
-			}
 
 			const auto hg = systems::g_hitboxes.hitgroup_from_hitbox( tp.hitbox_index );
 
@@ -1273,18 +1269,13 @@ namespace features::combat {
 					continue;
 				}
 
-				if ( h.bone_index < 0 || h.bone_index >= 28 )
+				if ( h.bone_index < 0 || h.bone_index >= 27 )
 				{
 					continue;
 				}
 
 				const auto& bone = skeleton[ h.bone_index ];
 				const auto fast_hc = g_shared.calculate_hitchance_fast( h.source_eye.position, h.aim_angle, h.hitbox, bone, eval_inaccuracy, aim_ctx.spread );
-
-				if ( fast_hc < 0.05f )
-				{
-					continue;
-				}
 
 				const auto samples = fast_hc > 0.5f ? 256 : ( fast_hc > 0.2f ? 128 : 64 );
 				const auto hc = g_shared.calculate_hitchance( h.source_eye.position, h.aim_angle, h.hitbox, bone, eval_inaccuracy, aim_ctx.spread, samples );
@@ -1467,7 +1458,7 @@ namespace features::combat {
 				{
 					const auto& hb = hitbox_set.entries[ i ];
 
-					if ( hb.bone < 0 || hb.bone >= 28 )
+					if ( hb.bone < 0 || hb.bone >= 27 )
 					{
 						continue;
 					}
@@ -1608,7 +1599,7 @@ namespace features::combat {
 				{
 					const auto& hb = hitbox_set.entries[ i ];
 
-					if ( hb.bone < 0 || hb.bone >= 28 )
+					if ( hb.bone < 0 || hb.bone >= 27 )
 					{
 						continue;
 					}
@@ -2319,38 +2310,55 @@ namespace features::combat {
 		const auto local = systems::g_local.get( );
 		const auto& ctx = g_shared.ctx( );
 
-		if ( !ctx.valid || ctx.weapon_type < cstypes::weapon_type::pistol || ctx.weapon_type > cstypes::weapon_type::lmg )
+		if ( !ctx.valid || !local.is_alive || local.team < 2 || !local.pawn || !ctx.weapon || ctx.weapon_type < cstypes::weapon_type::pistol || ctx.weapon_type > cstypes::weapon_type::lmg )
 		{
 			return;
 		}
 
-		if ( systems::g_local.is_in_cinematic( ) || local.team < 2 || !systems::g_frame_data.valid( ) || !local.controller || !systems::g_entities.exists( local.controller ) )
+		if ( systems::g_local.is_in_cinematic( ) )
 		{
 			return;
 		}
 
-		const auto view_offset = memory::read<math::vector3>( local.pawn + SCHEMA( "C_BaseModelEntity", "m_vecViewOffset"_hash ) );
-		const auto eye_pos = systems::g_frame_data.origin( ) + view_offset;
-		const auto view_angles = systems::g_view.angles( );
+		const auto eye_pos = g_shared.get_eye_position( local.pawn );
+		auto view_angles = systems::g_input.get_view_angles( );
+		const auto aim_punch = g_shared.get_aim_punch( local.pawn );
+		view_angles.x += aim_punch.x;
+		view_angles.y += aim_punch.y;
 
 		math::vector3 forward{};
 		math::helpers::angle_vectors_left( view_angles, &forward );
 
-		const auto first = systems::g_tracing.trace( eye_pos, eye_pos + forward * g_shared.pen( ).get_weapon_data( ).range, local.pawn );
+		const auto range = g_shared.pen( ).get_weapon_data( ).range;
+		const auto first = systems::g_tracing.trace( eye_pos, eye_pos + forward * range, local.pawn );
 		if ( first.fraction >= 1.0f )
 		{
 			return;
 		}
 
-		const auto& n = first.normal;
-		const auto ref = ( std::fabsf( n.z ) < 0.9f ) ? math::vector3{ 0.0f, 0.0f, 1.0f } : math::vector3{ 1.0f, 0.0f, 0.0f };
+		const auto dist = ( first.position - eye_pos ).length( );
+		if ( !std::isfinite( dist ) || dist < 8.0f )
+		{
+			return;
+		}
 
-		const auto d = ref.dot( n );
-		const auto tangent = ( ref - n * d ).normalized( );
-		const auto bitangent = n.cross( tangent );
+		auto normal = first.normal;
+		if ( normal.length_sqr( ) < 1.0e-4f )
+		{
+			normal = -forward;
+		}
+		normal = normal.normalized( );
 
-		const auto center = first.position + n * 0.05f;
-		const auto half_size = 4.5f;
+		const auto ref = ( std::fabsf( normal.z ) < 0.9f ) ? math::vector3{ 0.0f, 0.0f, 1.0f } : math::vector3{ 1.0f, 0.0f, 0.0f };
+		auto tangent = ref.cross( normal ).normalized( );
+		if ( tangent.length_sqr( ) < 1.0e-6f )
+		{
+			tangent = forward.cross( normal ).normalized( );
+		}
+		const auto bitangent = normal.cross( tangent ).normalized( );
+
+		const auto center = first.position + normal * 0.05f;
+		const auto half_size = std::clamp( dist * 0.012f, 0.5f, 6.0f );
 
 		const math::vector3 corners[ 4 ]
 		{

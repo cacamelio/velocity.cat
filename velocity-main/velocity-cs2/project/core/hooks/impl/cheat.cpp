@@ -31,8 +31,10 @@ namespace hooks {
 			{ &m_get_glow_color, &get_glow_color, xs ("get_glow_color"), PATTERN (patterns::get_glow_color) },
 			{ &m_generate_primitives, &generate_primitives, xs ("generate_primitives"), PATTERN (patterns::generate_primitives) },
 			{ &m_parse_report_hit, &parse_report_hit, xs ("parse_report_hit"), PATTERN (patterns::parse_report_hit) },
+			{ &m_setup_fog, &setup_fog, xs ("setup_fog"), PATTERN (patterns::setup_fog) },
 			{ &m_get_scene_param, &get_scene_param, xs ("get_scene_param"), PATTERN (patterns::get_scene_param) },
 			{ &m_set_shader_param, &set_shader_param, xs ("set_shader_param"), PATTERN (patterns::set_shader_param) },
+			{ &m_set_postprocess_vec, &set_postprocess_vec, xs ("set_postprocess_vec"), PATTERN (patterns::set_postprocess_vec) },
 			{ &m_override_view, &override_view, xs ("override_view"), PATTERN (patterns::override_view) },
 			{ &m_update_fov_sensitivity, &update_fov_sensitivity, xs ("update_fov_sensitivity"), PATTERN (patterns::update_fov_sensitivity) },
 			{ &m_render_scope, &render_scope, xs ("render_scope"), PATTERN (patterns::render_scope) },
@@ -41,7 +43,7 @@ namespace hooks {
 			{ &m_post_network_data_received, &post_network_data_received, xs ("post_network_data_received"), PATTERN (patterns::post_network_data_received) },
 			{ &m_draw_overhead, &draw_overhead, xs ("draw_overhead"), PATTERN (patterns::draw_overhead) },
 			{ &m_draw_legs, &draw_legs, xs ("draw_legs"), PATTERN (patterns::draw_legs) },
-			{ &m_is_enemy_on_radar, &is_enemy_on_radar, xs ("is_enemy_on_radar"), PATTERN (patterns::is_enemy_on_radar) },
+
 			{ &m_get_transforms_for_hitbox_list, &get_transforms_for_hitbox_list, xs ("get_transforms_for_hitbox_list"), PATTERN (patterns::get_transforms_for_hitbox_list) },
 			{ &m_sort_primitives, &sort_primitives, xs ("sort_primitives"), PATTERN (patterns::sort_primitives) },
 			{ &m_get_inaccuracy, &get_inaccuracy, xs ("get_inaccuracy"), PATTERN (patterns::get_inaccuracy) },
@@ -82,8 +84,10 @@ namespace hooks {
 		m_get_glow_color.reset( );
 		m_generate_primitives.reset( );
 		m_parse_report_hit.reset( );
+		m_setup_fog.reset( );
 		m_get_scene_param.reset( );
 		m_set_shader_param.reset( );
+		m_set_postprocess_vec.reset( );
 		m_override_view.reset( );
 		m_update_fov_sensitivity.reset( );
 		m_render_scope.reset( );
@@ -237,14 +241,26 @@ namespace hooks {
 
 			if ( is_active != was_active )
 			{
-				CONVAR ("r_draw3dskybox")->m_value.i1 = is_active;
+				CONVAR ("r_draw3dskybox")->m_value.i1 = !is_active;
 				was_active = is_active;
 			}
 		}
 
+		if ( stage == 6 )
+		{
+			features::misc::g_dlight.on_frame_stage_notify( );
+		}
+
 		m_frame_stage_notify.call<void>( thisptr, stage );
 
+		if ( stage == 12 )
+		{
+			systems::g_view.update_matrix( );
+			systems::g_frame_data.update( );
+		}
+
 		if (systems::g_local.get ().is_valid () && systems::g_view.has_camera ()) {
+
 			if (stage == 6) {
 				features::misc::g_other.do_kill_feed_preservation( );
 			}
@@ -390,6 +406,7 @@ namespace hooks {
 	std::uintptr_t __fastcall cheat::light_scene_object( std::uintptr_t thisptr, std::uintptr_t object, std::uintptr_t a3 )
 	{
 		features::world::g_scene.on_light_scene_object_pre( object );
+		features::misc::g_dlight.apply_scene_color( object );
 
 		const auto result = m_light_scene_object.call<std::uintptr_t>( thisptr, object, a3 );
 
@@ -409,7 +426,11 @@ namespace hooks {
 	{
 		features::world::g_scene.on_draw_scene_object( batch, batch_count );
 
-		return m_draw_scene_object.call<std::uintptr_t>( a1, a2, batch, batch_count, a5, a6, a7, a8 );
+		const auto result = m_draw_scene_object.call<std::uintptr_t>( a1, a2, batch, batch_count, a5, a6, a7, a8 );
+
+		features::world::g_scene.on_draw_scene_object_post( );
+
+		return result;
 	}
 
 	bool __fastcall cheat::is_glowing( std::uintptr_t glow_property )
@@ -514,20 +535,36 @@ namespace hooks {
 		m_generate_primitives.call<void>( thisptr, scene_object, scene_view, primitive_buffer );
 	}
 
-	std::uintptr_t __fastcall cheat::parse_report_hit( std::uintptr_t thisptr, std::uintptr_t a2, std::uintptr_t a3 )
+	std::uintptr_t __fastcall cheat::parse_report_hit( std::uintptr_t thisptr, std::uint8_t deleting )
 	{
-		const auto result = m_parse_report_hit.call<std::uintptr_t>( thisptr, a2, a3 );
-
 		features::misc::g_impacts.on_report_hit( thisptr );
 
-		return result;
+		return m_parse_report_hit.call<std::uintptr_t>( thisptr, deleting );
+	}
+
+	std::uintptr_t __fastcall cheat::setup_fog( __m128i* output, int* mode )
+	{
+		if ( features::world::g_scene.on_setup_fog( output, mode ) )
+		{
+			return 0;
+		}
+
+		return m_setup_fog.call<std::uintptr_t>( output, mode );
 	}
 
 	__m128* __fastcall cheat::get_scene_param( __m128i* scene_data, __m128* out_buffer, std::uint32_t hash, __m128* default_value )
 	{
 		const auto result = m_get_scene_param.call<__m128*>( scene_data, out_buffer, hash, default_value );
 
-		features::world::g_scene.on_get_scene_param( out_buffer, hash );
+		if ( out_buffer )
+		{
+			features::world::g_scene.on_get_scene_param( out_buffer, hash );
+		}
+
+		if ( result && result != out_buffer )
+		{
+			features::world::g_scene.on_get_scene_param( result, hash );
+		}
 
 		return result;
 	}
@@ -537,6 +574,24 @@ namespace hooks {
 		features::world::g_scene.on_set_shader_param( value, hash );
 
 		return m_set_shader_param.call<std::uintptr_t>( map, hash, value );
+	}
+
+	std::uintptr_t __fastcall cheat::set_postprocess_vec( __m128i* map, std::uint32_t hash, __m128i* value )
+	{
+		constexpr std::uint32_t k_dof_ranges{ 0x2ACAB07C };
+
+		if ( settings::g_world.m_scene.dof.value && hash != k_dof_ranges )
+		{
+			__m128i* dof_value{};
+			features::world::g_scene.on_set_shader_param( dof_value, k_dof_ranges );
+			if ( dof_value )
+			{
+				m_set_postprocess_vec.call<std::uintptr_t>( map, k_dof_ranges, dof_value );
+			}
+		}
+
+		features::world::g_scene.on_set_shader_param( value, hash );
+		return m_set_postprocess_vec.call<std::uintptr_t>( map, hash, value );
 	}
 
 	void __fastcall cheat::override_view( std::uintptr_t thisptr, std::uintptr_t view_setup )
@@ -587,14 +642,14 @@ namespace hooks {
 		m_post_network_data_received.call<void>( thisptr );
 	}
 
-	bool __fastcall cheat::draw_overhead( std::uintptr_t pawn )
+	bool __fastcall cheat::draw_overhead( std::uintptr_t pawn, std::uint32_t player_slot )
 	{
 		if ( settings::g_misc.m_removals.overhead.value && pawn == systems::g_local.get( ).pawn )
 		{
 			return false;
 		}
 
-		return m_draw_overhead.call<bool>( pawn );
+		return m_draw_overhead.call<bool>( pawn, player_slot );
 	}
 
 	std::uintptr_t __fastcall cheat::draw_legs( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4, std::uintptr_t a5 )
@@ -625,12 +680,39 @@ namespace hooks {
 		}
 
 		const auto record = features::combat::g_shared.current_autowall_record( );
-		if ( !record || !record->valid || !record->is_applied )
+		if ( !record || !record->valid )
 		{
 			return m_get_transforms_for_hitbox_list.call<bool>( a1, a2, a3 );
 		}
 
-		const auto entity_bone_cache = memory::safe_read<std::uintptr_t>( a1 + 480 ).value_or( 0 );
+		const auto count = memory::safe_read<int>( reinterpret_cast< std::uintptr_t >( a3 ) ).value_or( 0 );
+		const auto shape_array = memory::safe_read<std::uintptr_t>( reinterpret_cast< std::uintptr_t >( a3 ) + 8 ).value_or( 0 );
+		const auto entity_bone_cache = memory::safe_read<std::uintptr_t>( a1 + 0x1c0 ).value_or( 0 );
+		const auto model_handle = memory::safe_read<std::uintptr_t>( a1 + 0x1e0 ).value_or( 0 );
+		const auto model = model_handle ? memory::safe_read<std::uintptr_t>( model_handle ).value_or( 0 ) : 0;
+
+		if ( count <= 0 || count > 256 || !shape_array || !entity_bone_cache || !model )
+		{
+			return false;
+		}
+
+		static const auto get_bone_index_pattern = PATTERN (patterns::get_bone_index);
+		if ( !get_bone_index_pattern )
+		{
+			return false;
+		}
+
+		for ( auto i = 0; i < count; ++i )
+		{
+			const auto shape_ptr = shape_array + 16ull * i;
+			const auto bone_index = memory::call<int>( get_bone_index_pattern, model, shape_ptr );
+
+			if ( bone_index >= 0 && ( bone_index >= 256 || !memory::safe_read<systems::bones::data>( entity_bone_cache + sizeof( systems::bones::data ) * bone_index ) ) )
+			{
+				return false;
+			}
+		}
+
 		const auto target_scene = record->game_scene_node ? record->game_scene_node : memory::read<std::uintptr_t>( record->pawn + SCHEMA( "C_BaseEntity", "m_pGameSceneNode"_hash ) );
 		const auto target_bone_cache = target_scene ? memory::safe_read<std::uintptr_t>( target_scene + SCHEMA( "CSkeletonInstance", "m_modelState"_hash ) + 0x80 ).value_or( 0 ) : 0;
 		const auto result = m_get_transforms_for_hitbox_list.call<bool>( a1, a2, a3 );
@@ -650,28 +732,8 @@ namespace hooks {
 			return result;
 		}
 
-		const auto count = *a3;
-		const auto output_array = memory::read<std::uintptr_t>( a2 + 16 );
-
+		const auto output_array = memory::safe_read<std::uintptr_t>( a2 + 16 ).value_or( 0 );
 		if ( !output_array || count <= 0 )
-		{
-			return result;
-		}
-
-		const auto skeleton_ptr_ptr = memory::read<std::uintptr_t>( a1 + 512 );
-		if ( !skeleton_ptr_ptr )
-		{
-			return result;
-		}
-
-		const auto skeleton_ptr = memory::read<std::uintptr_t>( skeleton_ptr_ptr );
-		if ( !skeleton_ptr )
-		{
-			return result;
-		}
-
-		const auto shape_array = memory::read<std::uintptr_t>( reinterpret_cast< std::uintptr_t >( a3 ) + 8 );
-		if ( !shape_array )
 		{
 			return result;
 		}
@@ -679,7 +741,7 @@ namespace hooks {
 		for ( auto i = 0; i < count; ++i )
 		{
 			const auto shape_ptr = shape_array + 16ull * i;
-			const auto bone_index = memory::call<int>(PATTERN (patterns::get_bone_index), skeleton_ptr, shape_ptr );
+			const auto bone_index = memory::call<int>( get_bone_index_pattern, model, shape_ptr );
 
 			if ( bone_index < 0 || bone_index >= record->bone_count )
 			{
@@ -698,6 +760,16 @@ namespace hooks {
 		m_sort_primitives.call<void>( thisptr, a2, a3, a4 );
 
 		features::esp::player::g_chams.on_sort_primitives( a3, a4 );
+	}
+
+	float cheat::call_original_get_inaccuracy( std::uintptr_t thisptr, float* a2, float* a3 )
+	{
+		return m_get_inaccuracy.call<float>( thisptr, a2, a3 );
+	}
+
+	std::uintptr_t cheat::call_original_set_shader_param( __m128i* map, std::uint32_t hash, __m128i* value )
+	{
+		return m_set_shader_param.call<std::uintptr_t>( map, hash, value );
 	}
 
 	float __fastcall cheat::get_inaccuracy( std::uintptr_t thisptr, float* a2, float* a3 )
@@ -749,6 +821,8 @@ namespace hooks {
 	std::uintptr_t __fastcall cheat::level_shutdown( std::uintptr_t a1 )
 	{
 		rendering::g_widgets.s_map_name.clear();
+
+		features::misc::g_dlight.on_level_shutdown( );
 
 		// clear all local player data on level shutdown
 		systems::g_local.reset();
@@ -823,29 +897,32 @@ namespace hooks {
 
 	char __fastcall cheat::set_info( std::uintptr_t rcx, std::uintptr_t a2 )
 	{
-		/// @TODO: more shit code related to name changer
-		//if ( settings::g_misc.m_name_changer.enabled.value && a2 > 0x1000 )
-		//{
-		//	const auto arg_list = memory::read<std::uintptr_t>( a2 + 0x440 );
-		//	if ( arg_list > 0x1000 )
-		//	{
-		//		const auto key = memory::read<const char*>( arg_list + 8 );
-		//		if ( key && _stricmp( key, "name" ) == 0 )
-		//		{
-		//			const auto name_cvar = systems::convars::find( "name"_hash );
-		//			if ( name_cvar )
-		//			{
-		//				memory::write<std::int32_t>( name_cvar + 0x10, 33408 );
-		//			}
+		const auto& cfg = settings::g_misc.m_name_changer;
+		const auto should_override = cfg.enabled.value || !features::misc::other::s_display_name.empty();
 
-		//			const auto& display = features::misc::other::s_display_name;
-		//			if ( !display.empty( ) )
-		//			{
-		//				*reinterpret_cast< const char** >( arg_list + 0x10 ) = display.c_str( );
-		//			}
-		//		}
-		//	}
-		//}
+		if ( should_override && a2 )
+		{
+			const auto arg_list = memory::safe_read<std::uintptr_t>( a2 + 0x440 ).value_or( 0 );
+			const auto key = arg_list ? memory::safe_read<const char*>( arg_list + 0x8 ).value_or( nullptr ) : nullptr;
+
+			if ( key && _stricmp( key, "name" ) == 0 )
+			{
+				constexpr auto fcvar_protected{ 1ull << 5 };
+				constexpr auto fcvar_userinfo{ 1ull << 9 };
+				constexpr auto fcvar_registry_restricted{ 1ull << 10 };
+
+				if ( const auto name_cvar = CONVAR( "name" ) )
+				{
+					name_cvar->m_flags = ( name_cvar->m_flags | fcvar_userinfo ) & ~( fcvar_protected | fcvar_registry_restricted );
+				}
+
+				const auto& display = features::misc::other::s_display_name;
+				if ( !display.empty() )
+				{
+					memory::write<const char*>( arg_list + 0x10, display.c_str() );
+				}
+			}
+		}
 
 		return m_set_info.call<char>( rcx, a2 );
 	}

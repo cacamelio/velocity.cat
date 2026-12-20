@@ -9,10 +9,6 @@ namespace features::esp::item {
 	bool glow::on_is_glowing( std::uintptr_t owner_entity, std::uint32_t owner_hash ) const
 	{
 		const auto& glow_cfg = settings::g_esp.m_item.m_glow;
-		if ( !glow_cfg.enabled.value )
-		{
-			return false;
-		}
 
 		const auto group_id = this->get_item_group( owner_hash );
 		if ( group_id == UINT32_MAX )
@@ -36,16 +32,12 @@ namespace features::esp::item {
 			}
 		}
 
-		return glow_cfg.get_group( group_id ).enabled.value;
-	}
+		return glow_cfg.is_active( group_id );
+}
 
 	bool glow::on_get_glow_color( std::uintptr_t owner_entity, std::uint32_t owner_hash, float* color ) const
 	{
 		const auto& glow_cfg = settings::g_esp.m_item.m_glow;
-		if ( !glow_cfg.enabled.value )
-		{
-			return false;
-		}
 
 		const auto group_id = this->get_item_group( owner_hash );
 		if ( group_id == UINT32_MAX )
@@ -70,7 +62,7 @@ namespace features::esp::item {
 		}
 
 		const auto& cfg = glow_cfg.get_group( group_id );
-		if ( !cfg.enabled.value )
+		if ( !glow_cfg.is_active( group_id ) )
 		{
 			return false;
 		}

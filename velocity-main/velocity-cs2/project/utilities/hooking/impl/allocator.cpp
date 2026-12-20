@@ -1,5 +1,6 @@
 #include <pch/pch.hpp>
 #include <utilities/memory/memory.hpp>
+#include <utilities/security/security.hpp>
 #include <protection/game_addresses.hpp>
 #include "../hooking.hpp"
 
@@ -27,6 +28,7 @@ namespace hooking::allocator {
 			auto region = size;
 
 			if (detail::nt_allocate_virtual_memory (GetCurrentProcess (), &base, 0, &region, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) >= 0 && base) {
+				security::regions::add (reinterpret_cast<std::uintptr_t>(base), region);
 				return base;
 			}
 		}
@@ -36,6 +38,7 @@ namespace hooking::allocator {
 			auto region = size;
 
 			if (detail::nt_allocate_virtual_memory (GetCurrentProcess (), &base, 0, &region, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) >= 0 && base) {
+				security::regions::add (reinterpret_cast<std::uintptr_t>(base), region);
 				return base;
 			}
 		}
@@ -51,6 +54,7 @@ namespace hooking::allocator {
 		auto base = address;
 		auto region {0ull};
 
+		security::regions::remove (reinterpret_cast<std::uintptr_t>(base));
 		detail::nt_free_virtual_memory (GetCurrentProcess (), &base, &region, MEM_RELEASE);
 	}
 

@@ -1,7 +1,7 @@
 #ifndef PATTERNS_HPP
 #define PATTERNS_HPP
 
-namespace protection::addresses { struct address_t; }
+namespace protection::addresses { union address_t; }
 
 namespace patterns {
 
@@ -9,6 +9,7 @@ namespace patterns {
 	extern const ::protection::addresses::address_t& analyze_pe_module;
 	extern const ::protection::addresses::address_t& base_fire_guns_get_inaccuracy;
 	extern const ::protection::addresses::address_t& build_diagnostic_response;
+	extern const ::protection::addresses::address_t& button_state_alloc;
 	extern const ::protection::addresses::address_t& cmd_interpreter;
 	extern const ::protection::addresses::address_t& create_move;
 	extern const ::protection::addresses::address_t& csgo_input;
@@ -18,6 +19,9 @@ namespace patterns {
 	extern const ::protection::addresses::address_t& draw_scene_object;
 	extern const ::protection::addresses::address_t& draw_scene_object_array;
 	extern const ::protection::addresses::address_t& draw_skybox_array;
+	extern const ::protection::addresses::address_t& dynamic_light_alloc;
+	extern const ::protection::addresses::address_t& dynamic_light_manager;
+	extern const ::protection::addresses::address_t& dynamic_light_time;
 	extern const ::protection::addresses::address_t& engine_client_cmd;
 	extern const ::protection::addresses::address_t& entity_list;
 	extern const ::protection::addresses::address_t& filesystem_close;
@@ -45,6 +49,9 @@ namespace patterns {
 	extern const ::protection::addresses::address_t& get_interpolated_shoot_position;
 	extern const ::protection::addresses::address_t& get_net_channel;
 	extern const ::protection::addresses::address_t& get_scene_param;
+	extern const ::protection::addresses::address_t& glove_create_paint_kit;
+	extern const ::protection::addresses::address_t& glove_set_body_group;
+	extern const ::protection::addresses::address_t& get_spread;
 	extern const ::protection::addresses::address_t& get_tick_view_angles;
 	extern const ::protection::addresses::address_t& get_transforms_for_hitbox_list;
 	extern const ::protection::addresses::address_t& get_usercmd;
@@ -142,6 +149,31 @@ namespace patterns {
 	extern const ::protection::addresses::address_t& weapon_update_composite_material;
 	extern const ::protection::addresses::address_t& weapon_update_mesh;
 	extern const ::protection::addresses::address_t& weapon_update_skin;
+	extern const ::protection::addresses::address_t& agent_set_model;
+	extern const ::protection::addresses::address_t& build_modern_skin;
+	extern const ::protection::addresses::address_t& clear_hud_weapon;
+	extern const ::protection::addresses::address_t& knife_update_subclass;
+	extern const ::protection::addresses::address_t& release_composite_materials;
+	extern const ::protection::addresses::address_t& set_postprocess_vec;
+	extern const ::protection::addresses::address_t& set_shader_param_i;
+	extern const ::protection::addresses::address_t& setup_fog;
+
+	extern const ::protection::addresses::address_t& vac_inventory_response_dispatcher;
+	extern const ::protection::addresses::address_t& vac_scan_interface_pointers_crc;
+	extern const ::protection::addresses::address_t& vac_build_telemetry;
+	extern const ::protection::addresses::address_t& vac_send_dll_status;
+	extern const ::protection::addresses::address_t& vac_exception_handler;
+	extern const ::protection::addresses::address_t& vac_register_veh_handler;
+	extern const ::protection::addresses::address_t& vac_collect_thread_diagnostics;
+	extern const ::protection::addresses::address_t& vac_dump_veh_chain;
+	extern const ::protection::addresses::address_t& vac_serialize_stack_frames;
+	extern const ::protection::addresses::address_t& vac_serialize_debug_monitor;
+	extern const ::protection::addresses::address_t& vac_send_extra_userdata_164;
+	extern const ::protection::addresses::address_t& vac_collect_thread_info;
+	extern const ::protection::addresses::address_t& vac_verification_monitor_init;
+	extern const ::protection::addresses::address_t& vac_module_range_cache_check;
+	extern const ::protection::addresses::address_t& vac_monitor_field_access;
+	extern const ::protection::addresses::address_t& vac_ret_tracker_rate_limited_send;
 
 } // namespace patterns
 

@@ -4,6 +4,7 @@
 #include <utilities/logging/logging.hpp>
 #include <core/systems/systems.hpp>
 #include <core/features/features.hpp>
+#include <core/hooks/hooks.hpp>
 #include <protection/game_addresses.hpp>
 
 namespace features::combat {
@@ -127,37 +128,46 @@ namespace features::combat {
 		ctx.armor_ratio = this->m_weapon_data.armor_ratio;
 		ctx.headshot_multiplier = this->m_weapon_data.headshot_multiplier;
 
+		if ( record && record->game_scene_node )
+		{
+			ctx.hitboxes = systems::g_hitboxes.query( record->game_scene_node );
+		}
+
 		return ctx;
 	}
 
 	bool shared::penetration::run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, int target_hitgroup ) const
 	{
+		( void )target_hitgroup;
+
 		if ( this->m_weapon_data.damage <= 0.0f )
 		{
 			return false;
 		}
 
 		const auto direction = ( end - start ).normalized( );
-		const auto trace_end = direction * this->m_weapon_data.range;
+		const auto trace_delta = direction * this->m_weapon_data.range;
 
 		auto filter = systems::g_tracing.make_filter( local_pawn, 0x1c300b, 3, 15 );
-		auto trace = std::make_unique<systems::tracing::trace_data>( );
+		thread_local systems::tracing::trace_data trace_storage{};
+		trace_storage = {};
+		auto* trace = &trace_storage;
 		trace->array_pointer = &trace->elements;
+		trace->hit_array_pointer = &trace->hit_elements;
 
 		g_shared.m_current_autowall_record = ctx.record;
 		g_shared.m_autowall_target_pawn = ctx.target_pawn;
 		g_shared.m_autowalling = true;
 
 		detail::record_trace_scope trace_scope{ ctx.record };
-		systems::g_tracing.setup_trace( trace.get( ), start, trace_end, filter, 4, true );
+		systems::g_tracing.setup_trace( trace, start, trace_delta, filter, 4, true );
 
 		g_shared.m_autowalling = false;
 		g_shared.m_autowall_target_pawn = 0;
 		g_shared.m_current_autowall_record = nullptr;
 
-		const auto trace_ptr = reinterpret_cast< std::uintptr_t >( trace.get( ) );
-		const auto num_hits = memory::read<int>( trace_ptr + 0x1820 );
-		const auto hit_array = memory::read<std::uintptr_t>( trace_ptr + 0x1828 );
+		const auto num_hits = trace->num_hits;
+		const auto hit_array = reinterpret_cast< std::uintptr_t >( trace->hit_array_pointer );
 
 		if ( num_hits <= 0 )
 		{
@@ -165,16 +175,84 @@ namespace features::combat {
 			return false;
 		}
 
-		const auto surface_array = memory::read<std::uintptr_t>( trace_ptr + 0x8 );
+		const auto surface_array = reinterpret_cast< std::uintptr_t >( trace->array_pointer );
 
-		memory::call<void> (PATTERN (patterns::trace_bullet), trace_ptr, this->m_weapon_data.damage, this->m_weapon_data.penetration, this->m_weapon_data.range_modifier, 4, local_team, static_cast<std::uintptr_t>(0));
+		memory::call<void> (PATTERN (patterns::trace_bullet), trace, this->m_weapon_data.damage, this->m_weapon_data.penetration, this->m_weapon_data.range_modifier, 4, local_team, static_cast<std::uintptr_t>(0));
+
+		auto actual_hitbox{ -1 };
+		auto closest_hitbox_fraction{ 1.0f };
+
+		if ( ctx.record )
+		{
+			for ( const auto& hitbox : ctx.hitboxes )
+			{
+				if ( hitbox.bone < 0 || hitbox.bone >= ctx.record->bone_count )
+				{
+					continue;
+				}
+
+				const auto& bone = ctx.record->bones[ hitbox.bone ];
+				auto fraction{ 1.0f };
+				auto intersects{ false };
+
+				if ( hitbox.radius > 0.001f )
+				{
+					const auto capsule_start = bone.rotation.rotate_vector( hitbox.mins ) + bone.position;
+					const auto capsule_end = bone.rotation.rotate_vector( hitbox.maxs ) + bone.position;
+					intersects = g_shared.ray_vs_capsule( start, trace_delta, capsule_start, capsule_end, hitbox.radius, fraction );
+				}
+				else
+				{
+					auto inverse = bone.rotation;
+					inverse.x = -inverse.x;
+					inverse.y = -inverse.y;
+					inverse.z = -inverse.z;
+
+					const auto local_origin = inverse.rotate_vector( start - bone.position );
+					const auto local_delta = inverse.rotate_vector( trace_delta );
+					auto entry{ 0.0f };
+					auto exit{ 1.0f };
+
+					const auto intersect_axis = [ & ]( float origin, float delta, float minimum, float maximum )
+						{
+							if ( std::fabsf( delta ) < 1.0e-8f )
+							{
+								return origin >= minimum && origin <= maximum;
+							}
+
+							auto first = ( minimum - origin ) / delta;
+							auto second = ( maximum - origin ) / delta;
+
+							if ( first > second )
+							{
+								std::swap( first, second );
+							}
+
+							entry = std::max( entry, first );
+							exit = std::min( exit, second );
+							return entry <= exit;
+						};
+
+					intersects = intersect_axis( local_origin.x, local_delta.x, hitbox.mins.x, hitbox.maxs.x ) &&
+						intersect_axis( local_origin.y, local_delta.y, hitbox.mins.y, hitbox.maxs.y ) &&
+						intersect_axis( local_origin.z, local_delta.z, hitbox.mins.z, hitbox.maxs.z );
+					fraction = entry;
+				}
+
+				if ( intersects && fraction < closest_hitbox_fraction )
+				{
+					closest_hitbox_fraction = fraction;
+					actual_hitbox = hitbox.index;
+				}
+			}
+		}
 
 		auto penetrated{ false };
 
 		for ( auto i = 0; i < num_hits; ++i )
 		{
 			auto hit = reinterpret_cast< detail::bullet_trace_record* >( hit_array + i * sizeof( detail::bullet_trace_record ) );
-			const auto damage = *reinterpret_cast< float* >( reinterpret_cast< std::uintptr_t >( hit ) + 8 );
+			const auto damage = hit->damage_applied;
 
 			if ( damage <= 0.0f )
 			{
@@ -185,7 +263,7 @@ namespace features::combat {
 			{
 				penetrated = true;
 
-				if ( *reinterpret_cast< float* >( reinterpret_cast< std::uintptr_t >( hit ) + 4 ) == 1.0f )
+				if ( hit->exit_fraction == 1.0f )
 				{
 					break;
 				}
@@ -193,43 +271,28 @@ namespace features::combat {
 				continue;
 			}
 
-			const auto trace_holder = surface_array + static_cast< std::size_t >( 0x30 ) * ( hit->enter_contact_ix & 0x7fff );
-			const auto physics_body_flag = memory::read<std::uint8_t>( trace_holder + 0x2b );
+			const auto trace_holder = surface_array + static_cast< std::size_t >( 0x38 ) * ( hit->enter_contact_ix & 0x7fff );
+			const auto hit_handle = memory::read<std::uint32_t>( trace_holder + 0x2c );
+			const auto hit_entity = systems::g_entities.lookup( hit_handle );
 
-			if ( physics_body_flag == 1 )
+			if ( !hit_entity || hit_entity != ctx.target_pawn )
 			{
-				const auto hit_handle = memory::read<std::uint32_t>( trace_holder + 0x24 );
-				const auto hit_entity = systems::g_entities.lookup( hit_handle );
-
-				if ( !hit_entity || hit_entity != ctx.target_pawn )
-				{
-					continue;
-				}
-
-				const auto physics_body = memory::read<std::uintptr_t>( trace_holder + 0x10 );
-				auto hitgroup = target_hitgroup;
-				auto hitbox{ -1 };
-
-				if ( physics_body )
-				{
-					hitgroup = memory::read<int>( physics_body + 0x38 );
-					hitbox = memory::read<std::uint16_t>( physics_body + 0x48 );
-				}
-
-				if ( hitgroup < 0 )
-				{
-					hitgroup = 1;
-				}
-
-				out.hitgroup = hitgroup;
-				out.hitbox = hitbox;
-				out.penetrated = penetrated;
-				out.damage = damage;
-
-				this->scale_damage( out.hitgroup, ctx.target_armor, ctx.has_helmet, ctx.target_team, ctx.armor_ratio, ctx.headshot_multiplier, ctx.scales, out.damage );
-
-				return true;
+				continue;
 			}
+
+			if ( actual_hitbox < 0 )
+			{
+				continue;
+			}
+
+			out.hitbox = actual_hitbox;
+			out.hitgroup = systems::g_hitboxes.hitgroup_from_hitbox( actual_hitbox );
+			out.penetrated = penetrated;
+			out.damage = damage;
+
+			this->scale_damage( out.hitgroup, ctx.target_armor, ctx.has_helmet, ctx.target_team, ctx.armor_ratio, ctx.headshot_multiplier, ctx.scales, out.damage );
+
+			return true;
 		}
 
 		out = {};
@@ -246,69 +309,50 @@ namespace features::combat {
 		}
 
 		const auto local_team = memory::read<int>( local.pawn + SCHEMA( "C_BaseEntity", "m_iTeamNum"_hash ) );
-		const auto trace_end = direction * this->m_weapon_data.range;
+		const auto trace_delta = direction * this->m_weapon_data.range;
 
 		auto filter = systems::g_tracing.make_filter( local.pawn, 0x1c300b, 3, 15 );
-		auto trace = std::make_unique<systems::tracing::trace_data>( );
+		thread_local systems::tracing::trace_data trace_storage{};
+		trace_storage = {};
+		auto* trace = &trace_storage;
 		trace->array_pointer = &trace->elements;
+		trace->hit_array_pointer = &trace->hit_elements;
 
-		systems::g_tracing.setup_trace( trace.get( ), start, trace_end, filter, 4, true );
+		systems::g_tracing.setup_trace( trace, start, trace_delta, filter, 4, true );
 
-		const auto trace_ptr = reinterpret_cast< std::uintptr_t >( trace.get( ) );
-		const auto num_hits = memory::read<int>( trace_ptr + 0x1820 );
-
+		const auto num_hits = trace->num_hits;
 		if ( num_hits <= 0 )
 		{
 			return false;
 		}
 
-		const auto hit_array = memory::read<std::uintptr_t>( trace_ptr + 0x1828 );
-		const auto surface_array = memory::read<std::uintptr_t>( trace_ptr + 0x8 );
+		const auto hit_array = reinterpret_cast< std::uintptr_t >( trace->hit_array_pointer );
 
-		memory::call<void> (PATTERN (patterns::trace_bullet), trace_ptr, this->m_weapon_data.damage, this->m_weapon_data.penetration, this->m_weapon_data.range_modifier, 4, local_team, static_cast<std::uintptr_t>(0));
-
-		auto penetrated_solid{ false };
-		auto last_pen_damage{ 0.0f };
+		memory::call<void> (PATTERN (patterns::trace_bullet), trace, this->m_weapon_data.damage, this->m_weapon_data.penetration, this->m_weapon_data.range_modifier, 4, local_team, static_cast<std::uintptr_t>(0));
 
 		for ( auto i = 0; i < num_hits; ++i )
 		{
 			auto hit = reinterpret_cast< detail::bullet_trace_record* >( hit_array + i * sizeof( detail::bullet_trace_record ) );
-			const auto damage = *reinterpret_cast< float* >( reinterpret_cast< std::uintptr_t >( hit ) + 8 );
+			const auto damage = hit->damage_applied;
 
 			if ( damage <= 0.0f )
 			{
 				break;
 			}
 
-			if ( ( hit->can_penetrate & 1 ) == 0 )
+			if ( ( hit->can_penetrate & 1 ) != 0 )
 			{
-				continue;
+				if ( hit->exit_fraction == 1.0f )
+				{
+					break;
+				}
+
+				out_damage = damage;
+				return true;
 			}
-
-			const auto trace_holder = surface_array + static_cast< std::size_t >( 0x30 ) * ( hit->enter_contact_ix & 0x7fff );
-			const auto physics_body_flag = memory::read<std::uint8_t>( trace_holder + 0x2b );
-
-			if ( physics_body_flag != 0 )
-			{
-				continue;
-			}
-
-			if ( *reinterpret_cast< float* >( reinterpret_cast< std::uintptr_t >( hit ) + 4 ) == 1.0f )
-			{
-				break;
-			}
-
-			penetrated_solid = true;
-			last_pen_damage = damage;
 		}
 
-		if ( !penetrated_solid || last_pen_damage < 1.0f )
-		{
-			return false;
-		}
-
-		out_damage = last_pen_damage;
-		return true;
+		return false;
 	}
 
 	float shared::penetration::get_max_damage( int hitgroup, int target_armor, bool has_helmet, int target_team ) const
@@ -399,48 +443,48 @@ namespace features::combat {
 		}
 
 		this->bone_count = memory::read<int>( this->game_scene_node + SCHEMA( "CSkeletonInstance", "m_modelState"_hash ) + 0x8c );
-		if ( this->bone_count <= 0 || this->bone_count > 128 )
+		if ( this->bone_count <= 0 )
 		{
-			this->bone_count = 128;
+			return false;
 		}
+		this->bone_count = std::min( this->bone_count, 128 );
 
 		const auto abs_origin = memory::read<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ) );
 		const auto abs_rotation = memory::read<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_angAbsRotation"_hash ) );
+		if ( !std::isfinite( abs_origin.x ) || !std::isfinite( abs_origin.y ) || !std::isfinite( abs_origin.z ) )
+		{
+			return false;
+		}
 
-		this->origin = memory::read<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_vecOrigin"_hash ) );
-		this->rotation = memory::read<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_angRotation"_hash ) );
-
-		memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ), this->origin );
-		memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_angAbsRotation"_hash ), this->rotation );
-
+		this->origin = abs_origin;
+		this->rotation = abs_rotation;
 		this->simulation_time = memory::read<float>( pawn + SCHEMA( "C_BaseEntity", "m_flSimulationTime"_hash ) );
 
 		const auto global_vars = memory::read<std::uintptr_t>( addresses::globals::global_vars );
-		const auto backup_tick_count = memory::read<int>( global_vars + 0x44 );
-		const auto current_time = memory::read<float>( global_vars + 0x30 );
-		const auto backup_simulation_time = this->simulation_time;
+		if ( !global_vars )
+		{
+			return false;
+		}
 
-		memory::write<int>( global_vars + 0x44, cstypes::time_to_ticks( current_time ) );
-		memory::write<float>( pawn + SCHEMA( "C_BaseEntity", "m_flSimulationTime"_hash ), current_time );
+		const auto backup_current_time = memory::read<float>( global_vars + 0x30 );
+		const auto backup_tick_count = memory::read<int>( global_vars + 0x44 );
+
+		memory::write<float>( global_vars + 0x30, this->simulation_time );
+		memory::write<int>( global_vars + 0x44, cstypes::time_to_ticks( this->simulation_time ) );
 
 		memory::call<void>(PATTERN (patterns::game_scene_node_set_mesh_group), this->game_scene_node, 0xfffff );
 		memory::call<void>(PATTERN (patterns::game_scene_node_set_skeleton), this->game_scene_node, 0x100 );
 
 		memory::write<int>( global_vars + 0x44, backup_tick_count );
-		memory::write<float>( pawn + SCHEMA( "C_BaseEntity", "m_flSimulationTime"_hash ), backup_simulation_time );
+		memory::write<float>( global_vars + 0x30, backup_current_time );
 
 		this->bone_cache = memory::read<std::uintptr_t>( this->game_scene_node + SCHEMA( "CSkeletonInstance", "m_modelState"_hash ) + 0x80 );
 		if ( !this->bone_cache )
 		{
-			memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ), abs_origin );
-			memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_angAbsRotation"_hash ), abs_rotation );
 			return false;
 		}
 
 		std::memcpy( this->bones, reinterpret_cast< void* >( this->bone_cache ), sizeof( systems::bones::data ) * this->bone_count );
-
-		memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_vecAbsOrigin"_hash ), abs_origin );
-		memory::write<math::vector3>( this->game_scene_node + SCHEMA( "CGameSceneNode", "m_angAbsRotation"_hash ), abs_rotation );
 
 		this->tick = cstypes::time_to_ticks( this->simulation_time );
 		this->valid = true;
@@ -710,7 +754,7 @@ namespace features::combat {
 		}
 
 		{
-			const auto net_client = memory::read<std::uintptr_t>( addresses::globals::net_client );
+			const auto net_client = addresses::globals::net_client;
 			if ( !net_client )
 			{
 				return;
@@ -947,6 +991,45 @@ namespace features::combat {
 
 		const auto capsule_start = bone.rotation.rotate_vector( hitbox.mins ) + bone.position;
 		const auto capsule_end = bone.rotation.rotate_vector( hitbox.maxs ) + bone.position;
+		const auto is_capsule = hitbox.radius > 0.001f;
+
+		auto inverse_rotation = bone.rotation;
+		inverse_rotation.x = -inverse_rotation.x;
+		inverse_rotation.y = -inverse_rotation.y;
+		inverse_rotation.z = -inverse_rotation.z;
+
+		const auto box_ray_origin = inverse_rotation.rotate_vector( shoot_position - bone.position );
+
+		const auto ray_vs_box = [ & ]( const math::vector3& ray_direction ) -> bool
+			{
+				const auto direction = inverse_rotation.rotate_vector( ray_direction );
+				auto entry{ 0.0f };
+				auto exit{ 1.0f };
+
+				const auto intersect_axis = [ & ]( float origin, float delta, float minimum, float maximum ) -> bool
+					{
+						if ( std::fabsf( delta ) < 1.0e-8f )
+						{
+							return origin >= minimum && origin <= maximum;
+						}
+
+						auto first = ( minimum - origin ) / delta;
+						auto second = ( maximum - origin ) / delta;
+
+						if ( first > second )
+						{
+							std::swap( first, second );
+						}
+
+						entry = std::max( entry, first );
+						exit = std::min( exit, second );
+						return entry <= exit;
+					};
+
+				return intersect_axis( box_ray_origin.x, direction.x, hitbox.mins.x, hitbox.maxs.x )
+					&& intersect_axis( box_ray_origin.y, direction.y, hitbox.mins.y, hitbox.maxs.y )
+					&& intersect_axis( box_ray_origin.z, direction.z, hitbox.mins.z, hitbox.maxs.z );
+			};
 
 		math::vector3 forward{}, left{}, up{};
 		math::helpers::angle_vectors_left( aim_angle, &forward, &left, &up );
@@ -959,16 +1042,20 @@ namespace features::combat {
 			const auto direction = forward + ( left * calculated_spread.x ) + ( up * calculated_spread.y );
 			const auto ray_end = direction.normalized( ) * 8192.0f;
 
-			auto fraction{ 1.0f };
-			if ( this->ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, hitbox.radius, fraction ) )
+			auto hit{ false };
+			if ( is_capsule )
 			{
-				++hits;
+				auto fraction{ 1.0f };
+				hit = this->ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, hitbox.radius, fraction );
+			}
+			else
+			{
+				hit = ray_vs_box( ray_end );
 			}
 
-			const auto remaining = samples - ( i + 1 );
-			if ( hits + remaining < samples / 10 )
+			if ( hit )
 			{
-				break;
+				++hits;
 			}
 		}
 
@@ -979,6 +1066,11 @@ namespace features::combat {
 	{
 		const auto total = inaccuracy + spread;
 		if ( total < 0.0001f )
+		{
+			return 1.0f;
+		}
+
+		if ( hitbox.radius <= 0.001f )
 		{
 			return 1.0f;
 		}
@@ -1202,7 +1294,7 @@ namespace features::combat {
 
 	float shared::get_spread( ) const
 	{
-		return memory::call_vfunc<float>( this->m_ctx.weapon, 376 );
+		return memory::call<float>(PATTERN (patterns::get_spread), this->m_ctx.weapon );
 	}
 
 	float shared::get_inaccuracy( bool update_accuracy_penalty ) const
@@ -1218,7 +1310,7 @@ namespace features::combat {
 			memory::call<void>(PATTERN (patterns::weapon_update_accuracy), this->m_ctx.weapon );
 		}
 
-		const auto inaccuracy = memory::call_vfunc<float> (this->m_ctx.weapon, 413, nullptr, nullptr);
+		const auto inaccuracy = hooks::cheat::call_original_get_inaccuracy( this->m_ctx.weapon, nullptr, nullptr );
 
 		std::memcpy( reinterpret_cast< void* >( this->m_ctx.weapon + accuracy_state_begin ), backup, accuracy_state_size );
 
@@ -1241,7 +1333,7 @@ namespace features::combat {
 
 		memory::call<void>(PATTERN (patterns::weapon_update_accuracy), this->m_ctx.weapon );
 
-		const auto inaccuracy = memory::call_vfunc<float> (this->m_ctx.weapon, 413, nullptr, nullptr);
+		const auto inaccuracy = hooks::cheat::call_original_get_inaccuracy( this->m_ctx.weapon, nullptr, nullptr );
 
 		memory::write( local_pawn + SCHEMA( "C_BaseEntity", "m_vecAbsVelocity"_hash ), old_velocity );
 		memory::write( local_pawn + SCHEMA( "C_BaseEntity", "m_iEFlags"_hash ), old_eflags );
@@ -1292,13 +1384,16 @@ namespace features::combat {
 		const auto tick_base = memory::read<int>( local_controller + SCHEMA( "CBasePlayerController", "m_nTickBase"_hash ) );
 		const auto next_primary = memory::read<int>( this->m_ctx.weapon + SCHEMA( "C_BasePlayerWeapon", "m_nNextPrimaryAttackTick"_hash ) );
 
+		const auto base = cmd->csgo_user_cmd.base( );
+		const auto client_tick = base ? base->client_tick( ) : tick_base;
+
 		if ( this->m_ctx.weapon_type == cstypes::weapon_type::knife )
 		{
 			const auto next_secondary = memory::read<int>( this->m_ctx.weapon + SCHEMA( "C_BasePlayerWeapon", "m_nNextSecondaryAttackTick"_hash ) );
-			return tick_base >= this->m_last_shoot_tick + 2 && ( tick_base >= next_primary || tick_base >= next_secondary );
+			return tick_base >= this->m_last_shoot_tick + 2 && ( client_tick >= next_primary || client_tick >= next_secondary );
 		}
 
-		return tick_base >= this->m_last_shoot_tick + 2 && tick_base >= next_primary;
+		return tick_base >= this->m_last_shoot_tick + 2 && client_tick >= next_primary;
 	}
 
 	bool shared::is_max_accuracy( float inaccuracy ) const

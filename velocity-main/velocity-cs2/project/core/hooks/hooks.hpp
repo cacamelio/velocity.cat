@@ -30,21 +30,25 @@ namespace hooks {
 		static bool __fastcall is_glowing( std::uintptr_t glow_property );
 		static void __fastcall get_glow_color( std::uintptr_t glow_property, float* color );
 		static void __fastcall generate_primitives( std::uintptr_t thisptr, std::uintptr_t scene_object, std::uintptr_t scene_view, std::uintptr_t primitive_buffer );
-		static std::uintptr_t __fastcall parse_report_hit( std::uintptr_t thisptr, std::uintptr_t a2, std::uintptr_t a3 );
+		static std::uintptr_t __fastcall parse_report_hit( std::uintptr_t thisptr, std::uint8_t deleting );
+		static std::uintptr_t __fastcall setup_fog( __m128i* output, int* mode );
 		static __m128* __fastcall get_scene_param( __m128i* scene_data, __m128* out_buffer, std::uint32_t hash, __m128* default_value );
 		static std::uintptr_t __fastcall set_shader_param( __m128i* map, std::uint32_t hash, __m128i* value );
+		static std::uintptr_t __fastcall set_postprocess_vec( __m128i* map, std::uint32_t hash, __m128i* value );
 		static void __fastcall override_view( std::uintptr_t thisptr, std::uintptr_t view_setup );
 		static void __fastcall update_fov_sensitivity( std::uintptr_t thisptr );
 		static void __fastcall render_scope( std::uintptr_t a1, std::uintptr_t a2 );
 		static bool __fastcall render_crosshair( std::uintptr_t a1 );
 		static float __fastcall prepare_scene_material( std::uintptr_t material, void* a2, float a3 );
 		static void __fastcall post_network_data_received( std::uintptr_t thisptr );
-		static bool __fastcall draw_overhead( std::uintptr_t pawn );
+		static bool __fastcall draw_overhead( std::uintptr_t pawn, std::uint32_t player_slot );
 		static std::uintptr_t __fastcall draw_legs( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4, std::uintptr_t a5 );
 		static char __fastcall is_enemy_on_radar( std::uintptr_t a1, std::uintptr_t a2 );
 		static bool __fastcall get_transforms_for_hitbox_list( std::uintptr_t a1, std::uintptr_t a2, int* a3 );
 		static void __fastcall sort_primitives( std::uintptr_t thisptr, std::uintptr_t a2, std::uintptr_t a3, std::uint32_t a4 );
 		static float __fastcall get_inaccuracy( std::uintptr_t thisptr, float* a2, float* a3 );
+		static float call_original_get_inaccuracy( std::uintptr_t thisptr, float* a2 = nullptr, float* a3 = nullptr );
+		static std::uintptr_t call_original_set_shader_param( __m128i* map, std::uint32_t hash, __m128i* value );
 		static float* __fastcall get_interpolated_shoot_position( std::uintptr_t thisptr, float* out, int* tick_frac );
 		static std::uintptr_t __fastcall level_initialization( std::uintptr_t a1, const char* new_map );
 		static std::uintptr_t __fastcall level_shutdown( std::uintptr_t a1 );
@@ -77,8 +81,10 @@ namespace hooks {
 		inline static hooking::jmp m_get_glow_color{};
 		inline static hooking::jmp m_generate_primitives{};
 		inline static hooking::jmp m_parse_report_hit{};
+		inline static hooking::jmp m_setup_fog{};
 		inline static hooking::jmp m_get_scene_param{};
 		inline static hooking::jmp m_set_shader_param{};
+		inline static hooking::jmp m_set_postprocess_vec{};
 		inline static hooking::jmp m_override_view{};
 		inline static hooking::jmp m_update_fov_sensitivity{};
 		inline static hooking::jmp m_render_scope{};
@@ -132,10 +138,45 @@ namespace hooks {
 		static void __fastcall build_diagnostic_response( std::intptr_t request, DWORD thread_id );
 		static std::intptr_t __fastcall string_copy( void* dest, const void* src, std::uintptr_t size );
 
+		static std::uintptr_t __fastcall inventory_response_dispatcher( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall scan_interface_pointers_crc( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall build_telemetry( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall send_dll_status( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall exception_handler( EXCEPTION_POINTERS* exception_info );
+		static std::uintptr_t __fastcall register_veh_handler( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall collect_thread_diagnostics( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall dump_veh_chain( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall serialize_stack_frames( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall serialize_debug_monitor( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall send_extra_userdata_164( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall collect_thread_info( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall verification_monitor_init( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall module_range_cache_check( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall monitor_field_access( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall ret_tracker_rate_limited_send( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3, std::uintptr_t a4 );
+		static std::uintptr_t __fastcall bsecure_allowed( std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3 );
+
 	private:
 		inline static hooking::jmp m_analyze_pe_module{};
 		inline static hooking::jmp m_build_diagnostic_response{};
 		inline static hooking::jmp m_string_copy{};
+		inline static hooking::jmp m_inventory_response_dispatcher{};
+		inline static hooking::jmp m_scan_interface_pointers_crc{};
+		inline static hooking::jmp m_build_telemetry{};
+		inline static hooking::jmp m_send_dll_status{};
+		inline static hooking::jmp m_exception_handler{};
+		inline static hooking::jmp m_register_veh_handler{};
+		inline static hooking::jmp m_collect_thread_diagnostics{};
+		inline static hooking::jmp m_dump_veh_chain{};
+		inline static hooking::jmp m_serialize_stack_frames{};
+		inline static hooking::jmp m_serialize_debug_monitor{};
+		inline static hooking::jmp m_send_extra_userdata_164{};
+		inline static hooking::jmp m_collect_thread_info{};
+		inline static hooking::jmp m_verification_monitor_init{};
+		inline static hooking::jmp m_module_range_cache_check{};
+		inline static hooking::jmp m_monitor_field_access{};
+		inline static hooking::jmp m_ret_tracker_rate_limited_send{};
+		inline static hooking::jmp m_bsecure_allowed{};
 	};
 
 } // namespace hooks
